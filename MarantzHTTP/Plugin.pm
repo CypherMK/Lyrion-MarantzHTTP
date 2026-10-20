@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.0.0';
+our $VERSION = '2.1.0';
 
 # Initialize Lyrion / LMS Logger Category
 my $log = Slim::Utils::Log->addLogCategory({
@@ -38,6 +38,8 @@ $prefs->init({
     power_volume_z1             => 40,
     pause_on_off_or_source_z1   => 1,
     resume_on_source_z1         => 1,
+    power_off_on_idle_z1        => 0,
+    idle_timeout_z1             => 10,
     play_playlist_on_power_z1   => 0,
     playlist_type_z1            => 'standard',
     playlist_z1                 => '',
@@ -53,6 +55,8 @@ $prefs->init({
     power_volume_z2             => 30,
     pause_on_off_or_source_z2   => 0,
     resume_on_source_z2         => 0,
+    power_off_on_idle_z2        => 0,
+    idle_timeout_z2             => 10,
     play_playlist_on_power_z2   => 0,
     playlist_type_z2            => 'standard',
     playlist_z2                 => '',
@@ -79,6 +83,8 @@ $prefs->init({
     r2_power_volume_z1          => 40,
     r2_pause_on_off_or_source_z1 => 1,
     r2_resume_on_source_z1      => 1,
+    r2_power_off_on_idle_z1     => 0,
+    r2_idle_timeout_z1          => 10,
     r2_play_playlist_on_power_z1 => 0,
     r2_playlist_type_z1         => 'standard',
     r2_playlist_z1              => '',
@@ -94,6 +100,8 @@ $prefs->init({
     r2_power_volume_z2          => 30,
     r2_pause_on_off_or_source_z2 => 0,
     r2_resume_on_source_z2      => 0,
+    r2_power_off_on_idle_z2     => 0,
+    r2_idle_timeout_z2          => 10,
     r2_play_playlist_on_power_z2 => 0,
     r2_playlist_type_z2         => 'standard',
     r2_playlist_z2              => '',
@@ -119,6 +127,8 @@ my %last_poweron_time;        # epoch timestamp of last power-on trigger
 my %last_playlist_start_time; # epoch timestamp of last playlist autoplay
 my %mismatch_counter;         # consecutive mismatch poll count
 my %match_counter;            # consecutive match poll count
+my %zone_idle_timers;         # Active timer callbacks for idle/pause auto power-off
+my %zone_idle_start_time;     # Timestamp when idle countdown was started
 
 # Helper to check if debug logging is enabled via LMS logging settings (plugin.marantzhttp = DEBUG)
 sub _isDebug {
@@ -273,8 +283,8 @@ sub initPlugin {
     # Re-evaluate polling immediately on preference changes
     eval {
         $prefs->setChange(\&checkAndManagePolling, qw(
-            sync_volume poll_interval ip port mac_z1 mac_z2 power_on_z1 source_z1 set_sound_mode_on_power_z1 sound_mode_z1 set_room_preset_on_power_z1 room_preset_z1 play_playlist_on_power_z1 playlist_type_z1 playlist_z1 dynamic_playlist_z1 shuffle_z1 play_only_if_empty_z1 power_on_z2 source_z2 play_playlist_on_power_z2 playlist_type_z2 playlist_z2 dynamic_playlist_z2 shuffle_z2 play_only_if_empty_z2
-            r2_enabled r2_ip r2_port r2_sync_volume r2_poll_interval r2_mac_z1 r2_mac_z2 r2_power_on_z1 r2_source_z1 r2_set_sound_mode_on_power_z1 r2_sound_mode_z1 r2_set_room_preset_on_power_z1 r2_room_preset_z1 r2_play_playlist_on_power_z1 r2_playlist_type_z1 r2_playlist_z1 r2_dynamic_playlist_z1 r2_shuffle_z1 r2_play_only_if_empty_z1 r2_power_on_z2 r2_source_z2 r2_play_playlist_on_power_z2 r2_playlist_type_z2 r2_playlist_z2 r2_dynamic_playlist_z2 r2_shuffle_z2 r2_play_only_if_empty_z2
+            sync_volume poll_interval ip port mac_z1 mac_z2 power_on_z1 source_z1 set_sound_mode_on_power_z1 sound_mode_z1 set_room_preset_on_power_z1 room_preset_z1 play_playlist_on_power_z1 playlist_type_z1 playlist_z1 dynamic_playlist_z1 shuffle_z1 play_only_if_empty_z1 power_on_z2 source_z2 play_playlist_on_power_z2 playlist_type_z2 playlist_z2 dynamic_playlist_z2 shuffle_z2 play_only_if_empty_z2 power_off_on_idle_z1 idle_timeout_z1 power_off_on_idle_z2 idle_timeout_z2
+            r2_enabled r2_ip r2_port r2_sync_volume r2_poll_interval r2_mac_z1 r2_mac_z2 r2_power_on_z1 r2_source_z1 r2_set_sound_mode_on_power_z1 r2_sound_mode_z1 r2_set_room_preset_on_power_z1 r2_room_preset_z1 r2_play_playlist_on_power_z1 r2_playlist_type_z1 r2_playlist_z1 r2_dynamic_playlist_z1 r2_shuffle_z1 r2_play_only_if_empty_z1 r2_power_on_z2 r2_source_z2 r2_play_playlist_on_power_z2 r2_playlist_type_z2 r2_playlist_z2 r2_dynamic_playlist_z2 r2_shuffle_z2 r2_play_only_if_empty_z2 r2_power_off_on_idle_z1 r2_idle_timeout_z1 r2_power_off_on_idle_z2 r2_idle_timeout_z2
         ));
     };
 
@@ -305,11 +315,191 @@ sub shutdownPlugin {
     _infoLog("MarantzHTTP plugin shutting down. Stopping all timers.");
     stopPollingTimer();
     _cancelAllZoneTimers();
+    _cancelAllIdleTimers();
 }
 
 sub clientLifecycleCallback {
     my $request = shift;
+    my $client = $request ? $request->client() : undef;
     _debugLog("[CLIENT EVENT] Client lifecycle change detected. Updating polling state.");
+
+    if ($client && $request && $request->isCommand([['power']])) {
+        my ($rec, $zone) = getClientBinding($client);
+        if ($rec && $zone) {
+            my $state_key = "$rec:$zone";
+            my $client_name = eval { $client->name() } || $client->id() || 'player';
+            my $pwr = eval { $client->power() };
+            if (defined $pwr && !$pwr) {
+                _debugLog("[POWER EVENT] Player '$client_name' ($state_key) powered OFF. Scheduling idle power-off check.");
+                $zone_is_playing{$state_key} = 0;
+                _scheduleIdlePowerOff($rec, $zone, $client, "Player Power OFF");
+            } elsif (defined $pwr && $pwr) {
+                _debugLog("[POWER EVENT] Player '$client_name' ($state_key) powered ON. Cancelling idle timer.");
+                _cancelIdlePowerOff($state_key);
+            }
+        }
+    }
+
+    checkAndManagePolling();
+}
+
+# --------------------------------------------------------------------------
+# Inactivity / Pause Auto Power-Off Management
+# --------------------------------------------------------------------------
+sub _cancelIdlePowerOff {
+    my $key = shift;
+    return unless $key;
+
+    my @target_keys = ($key =~ /:/) ? ($key) : ("1:$key", "2:$key");
+    require Slim::Utils::Timers;
+
+    for my $tk (@target_keys) {
+        if ($zone_idle_timers{$tk}) {
+            _debugLog("[IDLE TIMER] Cancelling active idle power-off timer for $tk");
+            eval { Slim::Utils::Timers::killTimers(undef, $zone_idle_timers{$tk}); };
+            delete $zone_idle_timers{$tk};
+            delete $zone_idle_start_time{$tk};
+        }
+    }
+}
+
+sub _cancelAllIdleTimers {
+    for my $r (1, 2) {
+        for my $z ('MV', 'Z2') {
+            _cancelIdlePowerOff("$r:$z");
+        }
+    }
+}
+
+sub _scheduleIdlePowerOff {
+    my ($rec, $zone, $client, $trigger_reason) = @_;
+    return unless $rec && $zone && $client;
+
+    my $state_key = "$rec:$zone";
+    my $enabled = _getZonePref($rec, $zone, 'power_off_on_idle') ? 1 : 0;
+    unless ($enabled) {
+        _debugLog("[IDLE TIMER] Auto power-off on idle disabled for Receiver $rec Zone $zone.");
+        return;
+    }
+
+    # If receiver zone is already known to be in Standby or Off, do nothing
+    if ($receiver_power_state{$state_key} && $receiver_power_state{$state_key} eq 'STANDBY') {
+        _debugLog("[IDLE TIMER] Receiver $rec Zone $zone is already in STANDBY. Skipping idle timer.");
+        return;
+    }
+
+    # If plugin itself initiated internal fail-safe auto-pause, do not schedule
+    if ($internal_auto_pause{$state_key}) {
+        _debugLog("[IDLE TIMER] Receiver $rec Zone $zone: Internal fail-safe auto-pause in progress. Skipping idle timer.");
+        return;
+    }
+
+    my $timeout_min = _getZonePref($rec, $zone, 'idle_timeout');
+    $timeout_min = 10 unless defined $timeout_min && $timeout_min ne '';
+    $timeout_min = int($timeout_min);
+
+    # If timeout is 0 or negative, auto power-off is disabled to prevent accidental immediate shutdowns
+    if ($timeout_min <= 0) {
+        _debugLog("[IDLE TIMER] Inactivity timeout is 0 (disabled) for Receiver $rec Zone $zone. Skipping auto power-off.");
+        return;
+    }
+
+    # Minimum timeout is 1 minute (60s) - prevents premature power-offs after only a few seconds
+    $timeout_min = 1 if $timeout_min < 1;
+    my $timeout_sec = $timeout_min * 60;
+
+    # If a timer is already running for this zone, cancel and restart with latest trigger
+    if ($zone_idle_timers{$state_key}) {
+        _debugLog("[IDLE TIMER] Idle timer already active for $state_key. Resetting with latest trigger ($trigger_reason).");
+        _cancelIdlePowerOff($state_key);
+    }
+
+    my $client_name = eval { $client->name() } || $client->id() || 'player';
+    _infoLog(sprintf("[IDLE TIMER] Scheduling auto power-off for Receiver %d Zone %s ('%s') in %d min (%d s) [Trigger: %s]",
+        $rec, $zone, $client_name, $timeout_min, $timeout_sec, $trigger_reason || 'Inactivity'));
+
+    require Slim::Utils::Timers;
+    my $now = eval { require Time::HiRes; Time::HiRes::time() } || time();
+    $zone_idle_start_time{$state_key} = $now;
+
+    my $idle_callback;
+    $idle_callback = sub {
+        delete $zone_idle_timers{$state_key};
+        delete $zone_idle_start_time{$state_key};
+        _executeIdlePowerOff($rec, $zone, $client, $timeout_min);
+    };
+
+    $zone_idle_timers{$state_key} = $idle_callback;
+    Slim::Utils::Timers::setTimer(undef, $now + $timeout_sec, $idle_callback);
+
+    checkAndManagePolling();
+}
+
+sub _executeIdlePowerOff {
+    my ($rec, $zone, $client, $timeout_min) = @_;
+    return unless $rec && $zone;
+
+    my $state_key = "$rec:$zone";
+    my $client_name = $client ? (eval { $client->name() } || $client->id() || 'player') : 'player';
+
+    _debugLog("[IDLE TIMER] Idle timer expired for Receiver $rec Zone $zone ('$client_name'). Evaluating safety conditions...");
+
+    # Safety Condition 1: Player status - MUST NOT be playing
+    if ($client && eval { $client->isPlaying() }) {
+        _infoLog("[IDLE TIMER ABORTED] Receiver $rec Zone $zone: Player '$client_name' is actively playing. Power-off aborted.");
+        return;
+    }
+
+    # Safety Condition 2: Receiver zone power state - skip if already STANDBY
+    if ($receiver_power_state{$state_key} && $receiver_power_state{$state_key} eq 'STANDBY') {
+        _debugLog("[IDLE TIMER ABORTED] Receiver $rec Zone $zone is already in STANDBY. Nothing to do.");
+        return;
+    }
+
+    # Safety Condition 3: Input source verification ("bron is niet veranderd voor die zone")
+    # If the user switched this zone to another source (e.g. TV, CBL/SAT, Game, Blu-ray),
+    # the user is actively using the receiver! DO NOT POWER OFF!
+    my $configured_source = _getZonePref($rec, $zone, 'source');
+    my $reported_source   = $receiver_source_state{$state_key};
+    if (defined $reported_source && $reported_source ne '') {
+        unless (_isSourceMatch($configured_source, $reported_source)) {
+            _infoLog(sprintf("[IDLE TIMER ABORTED] Receiver %d Zone %s: Source is currently '%s' (configured: '%s'). Receiver in active use on another input. Power-off aborted.",
+                $rec, $zone, $reported_source, $configured_source));
+            return;
+        }
+    }
+
+    # Safety Condition 4: Multi-Zone Isolation ("als een andere zone actief is, mag de Marantz niet worden uitgezet")
+    # We send zone-specific off commands:
+    # Zone 1 (Main Zone): 'ZMOFF' (Zone Main Off, leaves Zone 2 completely undisturbed)
+    # Zone 2: 'Z2OFF' (Zone 2 Off, leaves Main Zone completely undisturbed)
+    my $other_zone = ($zone eq 'MV') ? 'Z2' : 'MV';
+    my $other_key  = "$rec:$other_zone";
+    my $other_zone_power = $receiver_power_state{$other_key} || 'UNKNOWN';
+    my $other_zone_playing = $zone_is_playing{$other_key} || 0;
+
+    my $ip = _getTargetIp($rec);
+    my $port = _getTargetPort($rec);
+    unless ($ip) {
+        _warnLog("[IDLE TIMER] Receiver $rec IP not configured. Cannot power off Zone $zone.");
+        return;
+    }
+
+    my $power_off_cmd = ($zone eq 'Z2') ? 'Z2OFF' : 'ZMOFF';
+    my $url_power_off = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$power_off_cmd";
+
+    _infoLog(sprintf("[AUTO-STANDBY TRIGGER] Inactivity timeout (%d min) reached for '%s'. Powering OFF Receiver %d Zone %s (Command: %s). Other Zone (%s) state: %s (playing=%d).",
+        $timeout_min, $client_name, $rec, $zone, $power_off_cmd, $other_zone, $other_zone_power, $other_zone_playing));
+
+    _sendHttpRequest($url_power_off);
+
+    # Update internal state
+    $receiver_power_state{$state_key} = 'STANDBY';
+    $zone_is_playing{$state_key} = 0;
+    $zone_awaiting_resume{$state_key} = 0;
+    $mismatch_counter{$state_key} = 0;
+    $match_counter{$state_key} = 0;
+
     checkAndManagePolling();
 }
 
@@ -484,6 +674,7 @@ sub playTriggerCallback {
     my $is_explicit_pause = ((defined $p0 && $p0 eq '1') || (defined $p1 && $p1 eq '1') || (defined $p2 && $p2 eq '1') || $req_str =~ /\bpause\s+1\b/i);
     if ($is_explicit_pause) {
         _debugLog("[EVENT IN] playTriggerCallback ignored for '$client_name': explicit pause command ('$req_str')");
+        _scheduleIdlePowerOff($rec, $zone, $client, "Explicit Pause Command");
         return;
     }
 
@@ -493,6 +684,11 @@ sub playTriggerCallback {
     if ($client->isPaused() && !$is_explicit_unpause) {
         _debugLog("[EVENT IN] playTriggerCallback ignored for '$client_name': player is paused ('$req_str')");
         return;
+    }
+
+    # Cancel idle timer if unpaused
+    if ($is_explicit_unpause) {
+        _cancelIdlePowerOff($state_key);
     }
 
     # If the player is stopped and this is not a play command, ignore
@@ -507,6 +703,9 @@ sub playTriggerCallback {
             return;
         }
     }
+
+    # Cancel idle timer when play command accepted
+    _cancelIdlePowerOff($state_key);
 
     # 5. Check if playback is ALREADY active and AVR is already ON and on correct source:
     my $configured_source = _getZonePref($rec, $zone, 'source');
@@ -587,6 +786,7 @@ sub playbackCallback {
             $zone_is_playing{$state_key} = 0;
             _cancelZoneTimers($state_key);
             _debugLog("[STATUS] Receiver $rec Zone $zone player is STOPPED.");
+            _scheduleIdlePowerOff($rec, $zone, $client, "Playback Stopped");
         } elsif ($client->isPaused()) {
             my $configured_source = _getZonePref($rec, $zone, 'source');
             my $is_on_lyrion = ($receiver_power_state{$state_key} && $receiver_power_state{$state_key} eq 'ON' &&
@@ -598,7 +798,9 @@ sub playbackCallback {
             } else {
                 _debugLog("[STATUS] Receiver $rec Zone $zone player is PAUSED (awaiting Marantz return to Lyrion source).");
             }
+            _scheduleIdlePowerOff($rec, $zone, $client, "Playback Paused");
         } elsif ($client->isPlaying()) {
+            _cancelIdlePowerOff($state_key);
             $zone_awaiting_resume{$state_key} = 0;
             $match_counter{$state_key} = 0;
             _debugLog("[STATUS] Receiver $rec Zone $zone player is PLAYING.");
@@ -1104,6 +1306,11 @@ sub shouldPollReceiver {
             my ($c_rec, $c_zone) = getClientBinding($client);
             return 1 if ($c_rec && $c_rec == $rec);
         }
+    }
+
+    # 5. Any active idle power-off countdown ticking for this receiver (keeps source state up to date)
+    for my $z ('MV', 'Z2') {
+        return 1 if $zone_idle_timers{"$rec:$z"};
     }
 
     return 0;

@@ -906,6 +906,22 @@
                         <input name="pref_resume_on_source_z1" id="resume_on_source_z1" value="1" type="checkbox" [% IF prefs.pref_resume_on_source_z1 %] checked [% END %]>
                     </div>
                 </div>
+                <div class="marantz-row">
+                    <label class="marantz-label" for="power_off_on_idle_z1">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
+                    <div class="marantz-info-col">
+                        <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
+                    </div>
+                    <div class="marantz-control">
+                        <input name="pref_power_off_on_idle_z1" id="power_off_on_idle_z1" value="1" type="checkbox" [% IF prefs.pref_power_off_on_idle_z1 %] checked [% END %]>
+                    </div>
+                </div>
+                <div class="marantz-row">
+                    <label class="marantz-label sub" for="idle_timeout_z1">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
+                    <div class="marantz-info-col"></div>
+                    <div class="marantz-control">
+                        <input type="number" min="1" max="180" class="stdedit" name="pref_idle_timeout_z1" id="idle_timeout_z1" value="[% prefs.pref_idle_timeout_z1 || 10 %]" style="width: 70px;">
+                    </div>
+                </div>
             </fieldset>
 
             <!-- Subgroup: Volumeinstellingen -->
@@ -1076,6 +1092,22 @@
                     <div class="marantz-info-col"></div>
                     <div class="marantz-control">
                         <input name="pref_resume_on_source_z2" id="resume_on_source_z2" value="1" type="checkbox" [% IF prefs.pref_resume_on_source_z2 %] checked [% END %]>
+                    </div>
+                </div>
+                <div class="marantz-row">
+                    <label class="marantz-label" for="power_off_on_idle_z2">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
+                    <div class="marantz-info-col">
+                        <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
+                    </div>
+                    <div class="marantz-control">
+                        <input name="pref_power_off_on_idle_z2" id="power_off_on_idle_z2" value="1" type="checkbox" [% IF prefs.pref_power_off_on_idle_z2 %] checked [% END %]>
+                    </div>
+                </div>
+                <div class="marantz-row">
+                    <label class="marantz-label sub" for="idle_timeout_z2">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
+                    <div class="marantz-info-col"></div>
+                    <div class="marantz-control">
+                        <input type="number" min="1" max="180" class="stdedit" name="pref_idle_timeout_z2" id="idle_timeout_z2" value="[% prefs.pref_idle_timeout_z2 || 10 %]" style="width: 70px;">
                     </div>
                 </div>
             </fieldset>
@@ -1379,6 +1411,22 @@
                             <input name="pref_r2_resume_on_source_z1" id="r2_resume_on_source_z1" value="1" type="checkbox" [% IF prefs.pref_r2_resume_on_source_z1 %] checked [% END %]>
                         </div>
                     </div>
+                    <div class="marantz-row">
+                        <label class="marantz-label" for="r2_power_off_on_idle_z1">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
+                        <div class="marantz-info-col">
+                            <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
+                        </div>
+                        <div class="marantz-control">
+                            <input name="pref_r2_power_off_on_idle_z1" id="r2_power_off_on_idle_z1" value="1" type="checkbox" [% IF prefs.pref_r2_power_off_on_idle_z1 %] checked [% END %]>
+                        </div>
+                    </div>
+                    <div class="marantz-row">
+                        <label class="marantz-label sub" for="r2_idle_timeout_z1">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
+                        <div class="marantz-info-col"></div>
+                        <div class="marantz-control">
+                            <input type="number" min="1" max="180" class="stdedit" name="pref_r2_idle_timeout_z1" id="r2_idle_timeout_z1" value="[% prefs.pref_r2_idle_timeout_z1 || 10 %]" style="width: 70px;">
+                        </div>
+                    </div>
                 </fieldset>
 
                 <!-- Subgroup: Volumeinstellingen (Receiver 2 Zone 1) -->
@@ -1549,6 +1597,22 @@
                         <div class="marantz-info-col"></div>
                         <div class="marantz-control">
                             <input name="pref_r2_resume_on_source_z2" id="r2_resume_on_source_z2" value="1" type="checkbox" [% IF prefs.pref_r2_resume_on_source_z2 %] checked [% END %]>
+                        </div>
+                    </div>
+                    <div class="marantz-row">
+                        <label class="marantz-label" for="r2_power_off_on_idle_z2">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
+                        <div class="marantz-info-col">
+                            <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
+                        </div>
+                        <div class="marantz-control">
+                            <input name="pref_r2_power_off_on_idle_z2" id="r2_power_off_on_idle_z2" value="1" type="checkbox" [% IF prefs.pref_r2_power_off_on_idle_z2 %] checked [% END %]>
+                        </div>
+                    </div>
+                    <div class="marantz-row">
+                        <label class="marantz-label sub" for="r2_idle_timeout_z2">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
+                        <div class="marantz-info-col"></div>
+                        <div class="marantz-control">
+                            <input type="number" min="1" max="180" class="stdedit" name="pref_r2_idle_timeout_z2" id="r2_idle_timeout_z2" value="[% prefs.pref_r2_idle_timeout_z2 || 10 %]" style="width: 70px;">
                         </div>
                     </div>
                 </fieldset>

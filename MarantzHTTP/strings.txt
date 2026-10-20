@@ -430,6 +430,30 @@ PLUGIN_MARANTZHTTP_RESUME_LABEL
 	ES	Reanudar reproductor al seleccionar fuente
 	IT	Riprendi riproduzione alla selezione sorgente
 
+PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL
+	EN	Turn off zone on player pause or standby
+	NL	Schakel zone uit bij pauze of standby van speler
+	DE	Zone bei Player-Pause oder Standby ausschalten
+	FR	Éteindre la zone lors de la pause ou veille du lecteur
+	ES	Apagar zona al pausar o poner en espera el reproductor
+	IT	Spegni la zona quando il lettore è in pausa o standby
+
+PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL
+	EN	- Inactivity delay before power off (minutes)
+	NL	- Wachttijd voor uitschakelen (minuten)
+	DE	- Wartezeit vor Ausschalten (Minuten)
+	FR	- Délai avant extinction (minutes)
+	ES	- Tiempo de espera antes de apagar (minutos)
+	IT	- Ritardo prima dello spegnimento (minuti)
+
+PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC
+	EN	Automatically powers off this zone when the player remains paused, stopped, or turned off for the configured time. Safeguards abort power-off if playback resumes, if the receiver input source was switched to another device, and only powers off this zone so other active zones are not disturbed.
+	NL	Schakelt deze zone automatisch uit wanneer de speler voor de ingestelde duur gepauzeerd, gestopt of uitgeschakeld blijft. Schakelt niet uit als de speler weer speelt, als de bron van de zone is gewijzigd (bijv. tv of console), en schakelt alleen deze zone uit zodat andere actieve zones ongestoord blijven spelen.
+	DE	Schaltet diese Zone automatisch aus, wenn der Player pausiert, gestoppt oder ausgeschaltet bleibt. Bricht ab, wenn die Wiedergabe fortgesetzt wird oder die Quelle geändert wurde.
+	FR	Éteint automatiquement cette zone si le lecteur reste en pause ou éteint pendant la durée définie.
+	ES	Apaga automáticamente esta zona cuando el reproductor permanece pausado o apagado.
+	IT	Spegni automaticamente questa zona quando il lettore rimane in pausa o spento.
+
 PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL
 	EN	Set volume upon power on
 	NL	Volume instellen bij inschakelen
