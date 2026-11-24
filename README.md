@@ -5,15 +5,7 @@ Community thread: https://forums.lyrion.org/forum/user-forums/3rd-party-software
 
 ## Installation
 
-1. Open your Lyrion Music Server web interface.
-2. Go to **Settings** > **Plugins**.
-3. Scroll down and add the following URL to the additional repositories list:
-   `https://raw.githubusercontent.com/CypherMK/Lyrion-MarantzHTTP/main/repo.xml`
-4. Click **Apply**.
-5. Find **MarantzHTTP** in the list of third-party plugins, check the box, and click **Apply** again.
-6. Restart the Lyrion server when prompted.
-
-## Configuration
-
-After the restart, the plugin is active. Go to the plugin settings in the Lyrion interface to configure the IP address and port of your receiver.
-Add the players mac adresses to control each zone.
+How to Install & Try It Out:
+Go to LMS Settings > Manage Plugins and find MarantzHTTP in the official 3rd Party Plugins list.
+Check the box for MarantzHTTP, click Apply, and restart LMS.
+Add your AVR's IP and port (default 8080, older devices try port 80) in the plugin configuration.
