@@ -159,30 +159,356 @@
 }
 </style>
 
+[% BLOCK marantz_receiver_general %]
+    [% SET p_ip   = "pref_${r_prefix}ip" %]
+    [% SET p_port = "pref_${r_prefix}port" %]
+    [% SET p_sync = "pref_${r_prefix}sync_volume" %]
+    [% SET p_poll = "pref_${r_prefix}poll_interval" %]
+    <fieldset class="marantz-group">
+        <legend>[% section_key | string %]</legend>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]ip">[% "PLUGIN_MARANTZHTTP_IP" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% ip_desc_key | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input type="text" class="stdedit" name="[% p_ip %]" id="[% r_prefix %]ip" value="[% prefs.$p_ip %]" placeholder="[% ip_placeholder %]" style="width: 200px;">
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]port">[% "PLUGIN_MARANTZHTTP_PORT" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% port_desc_key | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input type="text" class="stdedit" name="[% p_port %]" id="[% r_prefix %]port" value="[% prefs.$p_port || '8080' %]" style="width: 100px;">
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]sync_volume">[% "PLUGIN_MARANTZHTTP_SYNC_VOLUME" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SYNC_VOLUME_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input name="[% p_sync %]" id="[% r_prefix %]sync_volume" value="1" type="checkbox" [% IF prefs.$p_sync %] checked [% END %]>
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]poll_interval">[% "PLUGIN_MARANTZHTTP_POLL_INTERVAL" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_POLL_INTERVAL_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input type="number" min="1" max="10" class="stdedit" name="[% p_poll %]" id="[% r_prefix %]poll_interval" value="[% prefs.$p_poll || 2 %]" style="width: 100px;">
+            </div>
+        </div>
+    </fieldset>
+[% END %]
+
+[% BLOCK marantz_zone_config %]
+    [% SET p_mac      = "pref_${r_prefix}mac_${z_suffix}" %]
+    [% SET p_pwr      = "pref_${r_prefix}power_on_${z_suffix}" %]
+    [% SET p_src      = "pref_${r_prefix}source_${z_suffix}" %]
+    [% SET p_set_sm   = "pref_${r_prefix}set_sound_mode_on_power_${z_suffix}" %]
+    [% SET p_sm       = "pref_${r_prefix}sound_mode_${z_suffix}" %]
+    [% SET p_set_rp   = "pref_${r_prefix}set_room_preset_on_power_${z_suffix}" %]
+    [% SET p_rp       = "pref_${r_prefix}room_preset_${z_suffix}" %]
+    [% SET p_pl_pwr   = "pref_${r_prefix}play_playlist_on_power_${z_suffix}" %]
+    [% SET p_pl_type  = "pref_${r_prefix}playlist_type_${z_suffix}" %]
+    [% SET p_pl       = "pref_${r_prefix}playlist_${z_suffix}" %]
+    [% SET p_dpl      = "pref_${r_prefix}dynamic_playlist_${z_suffix}" %]
+    [% SET p_shuffle  = "pref_${r_prefix}shuffle_${z_suffix}" %]
+    [% SET p_empty    = "pref_${r_prefix}play_only_if_empty_${z_suffix}" %]
+    [% SET p_pause    = "pref_${r_prefix}pause_on_off_or_source_${z_suffix}" %]
+    [% SET p_resume   = "pref_${r_prefix}resume_on_source_${z_suffix}" %]
+    [% SET p_idle     = "pref_${r_prefix}power_off_on_idle_${z_suffix}" %]
+    [% SET p_idle_min = "pref_${r_prefix}idle_timeout_${z_suffix}" %]
+    [% SET p_set_vol  = "pref_${r_prefix}set_volume_on_power_${z_suffix}" %]
+    [% SET p_vol      = "pref_${r_prefix}power_volume_${z_suffix}" %]
+
+    <fieldset class="marantz-group">
+        <legend>[% section_key | string %]</legend>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="mac_[% ui_prefix %]_select">[% mac_label_key | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% mac_desc_key | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <span id="mac_[% ui_prefix %]_select_wrap">
+                    <select class="stdedit" name="[% p_mac %]" id="mac_[% ui_prefix %]_select" onchange="checkManualMac('[% ui_prefix %]', this.value)" style="min-width: 250px;">
+                        <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
+                        [% FOREACH player = available_players %]
+                            <option value="[% player.id %]" [% IF player.$selected_key %]selected[% END %]>[% player.name %]</option>
+                        [% END %]
+                        <option value="__MANUAL__">[% "PLUGIN_MARANTZHTTP_ENTER_MANUALLY" | string %]</option>
+                    </select>
+                </span>
+                <span id="mac_[% ui_prefix %]_manual_wrap" style="display: none; align-items: center;">
+                    <input type="text" class="stdedit" id="mac_[% ui_prefix %]_input" value="[% prefs.$p_mac %]" placeholder="[% mac_placeholder %]" style="width: 180px;">
+                    <input type="button" class="stdbtn" onclick="cancelManualMac('[% ui_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
+                </span>
+            </div>
+        </div>
+
+        <!-- Subgroup: Power & Ingang -->
+        <fieldset class="marantz-subgroup">
+            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_POWER_INPUT" | string %]</legend>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]power_on_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_POWER_ON_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input name="[% p_pwr %]" id="[% r_prefix %]power_on_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_pwr %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]source_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_SOURCE_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <select class="stdedit" name="[% p_src %]" id="[% r_prefix %]source_[% z_suffix %]" style="min-width: 150px;">
+                        [% FOREACH src = sources_list %]
+                            <option value="[% src.value %]" [% IF prefs.$p_src == src.value %]selected[% END %]>[% src.name %]</option>
+                        [% END %]
+                    </select>
+                </div>
+            </div>
+        </fieldset>
+
+        [% IF is_main_zone %]
+        <!-- Subgroup: Geluidsmodus bij Opstarten -->
+        <fieldset class="marantz-subgroup">
+            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_SOUND_MODE" | string %]</legend>
+            <div class="marantz-row">
+                <label class="marantz-label" for="set_sound_mode_on_power_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_SET_SOUND_MODE_ON_POWER_Z1" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SET_SOUND_MODE_ON_POWER_Z1_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input name="[% p_set_sm %]" id="set_sound_mode_on_power_[% ui_prefix %]" value="1" type="checkbox" [% IF prefs.$p_set_sm %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="sound_mode_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_SOUND_MODE_Z1" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SOUND_MODE_Z1_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
+                    <select class="stdedit" name="[% p_sm %]" id="sound_mode_[% ui_prefix %]" style="min-width: 250px;">
+                        <option value="">-- [% "PLUGIN_MARANTZHTTP_SOUND_MODE_KEEP_CURRENT" | string %] --</option>
+                        [% FOREACH sm = sound_modes_list %]
+                            <option value="[% sm.value %]" [% IF prefs.$p_sm == sm.value %]selected[% END %] title="[% sm.desc %]">[% sm.name %]</option>
+                        [% END %]
+                    </select>
+                    <input type="button" class="stdbtn" onclick="detectReceiverCapabilities(this, [% rec %])" value="[% detect_btn_key | string %]" style="cursor: pointer; padding: 2px 8px;">
+                    <span id="[% detect_badge_id %]" style="display: none; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
+                </div>
+            </div>
+        </fieldset>
+
+        <!-- Subgroup: Dirac / Audyssey Preset bij Opstarten -->
+        <fieldset class="marantz-subgroup">
+            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_ROOM_PRESET" | string %]</legend>
+            <div class="marantz-row">
+                <label class="marantz-label" for="set_room_preset_on_power_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_SET_ROOM_PRESET_ON_POWER_Z1" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SET_ROOM_PRESET_ON_POWER_Z1_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input name="[% p_set_rp %]" id="set_room_preset_on_power_[% ui_prefix %]" value="1" type="checkbox" [% IF prefs.$p_set_rp %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="room_preset_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
+                    <select class="stdedit" name="[% p_rp %]" id="room_preset_[% ui_prefix %]" onchange="checkManualRoomPreset('[% ui_prefix %]', this.value)" style="min-width: 250px;">
+                        <option value="">-- [% "PLUGIN_MARANTZHTTP_ROOM_PRESET_KEEP_CURRENT" | string %] --</option>
+                        [% FOREACH rp = room_presets_list %]
+                            <option value="[% rp.value %]" [% IF prefs.$p_rp == rp.value %]selected[% END %] title="[% rp.desc %]">[% rp.name %]</option>
+                        [% END %]
+                        <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_ROOM_PRESET_MANUALLY" | string %]</option>
+                    </select>
+                    <span id="room_preset_[% ui_prefix %]_custom_wrap" style="display: none; align-items: center;">
+                        <input type="text" class="stdedit" id="room_preset_[% ui_prefix %]_custom" value="[% prefs.$p_rp %]" placeholder="Bijv. SPPR 1 of PSDIRAC 1" style="width: 180px;">
+                        <input type="button" class="stdbtn" onclick="cancelCustomRoomPreset('[% ui_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
+                    </span>
+                </div>
+            </div>
+        </fieldset>
+        [% END %]
+
+        <!-- Subgroup: Playlist bij Opstarten -->
+        <fieldset class="marantz-subgroup">
+            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_PLAYLIST_STARTUP" | string %]</legend>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]play_playlist_on_power_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_PLAY_PLAYLIST_ON_POWER" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input name="[% p_pl_pwr %]" id="[% r_prefix %]play_playlist_on_power_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_pl_pwr %] checked [% END %]>
+                </div>
+            </div>
+
+            <div class="marantz-row" id="playlist_type_row_[% ui_prefix %]">
+                <label class="marantz-label" for="playlist_type_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <select class="stdedit" name="[% p_pl_type %]" id="playlist_type_[% ui_prefix %]" onchange="togglePlaylistType('[% ui_prefix %]', this.value)" style="min-width: 260px;">
+                        <option value="standard" [% IF !prefs.$p_pl_type || prefs.$p_pl_type == 'standard' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_STANDARD" | string %]</option>
+                        <option value="dynamic" [% IF prefs.$p_pl_type == 'dynamic' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DYNAMIC" | string %]</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="marantz-row" id="standard_playlist_row_[% ui_prefix %]">
+                <label class="marantz-label" for="playlist_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_PLAYLIST_SELECT" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
+                    <select class="stdedit" name="[% p_pl %]" id="playlist_[% ui_prefix %]" style="width: 320px;">
+                        <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
+                        [% FOREACH pl = available_playlists %]
+                            <option value="[% pl.id %]" [% IF prefs.$p_pl == pl.id %]selected[% END %]>[% pl.title %]</option>
+                        [% END %]
+                    </select>
+                    <input type="button" class="stdbtn" onclick="refreshPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
+                    <span id="playlist_status_badge_[% ui_prefix %]" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
+                </div>
+            </div>
+
+            <div class="marantz-row" id="dynamic_playlist_row_[% ui_prefix %]" style="display: none;">
+                <label class="marantz-label" for="dynamic_playlist_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_SELECT" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
+                    <select class="stdedit" name="[% p_dpl %]" id="dynamic_playlist_[% ui_prefix %]" onchange="checkManualDynamicPl('[% ui_prefix %]', this.value)" style="width: 320px;">
+                        <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
+                        [% FOREACH dpl = available_dynamic_playlists %]
+                            <option value="[% dpl.id %]" [% IF prefs.$p_dpl == dpl.id || prefs.$p_dpl == dpl.raw_name || prefs.$p_dpl == dpl.clean_id %]selected[% END %]>[% dpl.title %]</option>
+                        [% END %]
+                        <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_DYNAMIC_MANUALLY" | string %]</option>
+                    </select>
+                    <span id="dynamic_playlist_[% ui_prefix %]_custom_wrap" style="display: none; align-items: center;">
+                        <input type="text" class="stdedit" id="dynamic_playlist_[% ui_prefix %]_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
+                        <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('[% ui_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
+                    </span>
+                    <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
+                    <span id="dynamic_status_badge_[% ui_prefix %]" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
+                </div>
+            </div>
+
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]shuffle_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_SHUFFLE_MODE" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <select class="stdedit" name="[% p_shuffle %]" id="[% r_prefix %]shuffle_[% z_suffix %]" style="min-width: 180px;">
+                        <option value="0" [% IF !prefs.$p_shuffle || prefs.$p_shuffle == '0' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_OFF" | string %]</option>
+                        <option value="1" [% IF prefs.$p_shuffle == '1' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_SONGS" | string %]</option>
+                    </select>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]play_only_if_empty_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input name="[% p_empty %]" id="[% r_prefix %]play_only_if_empty_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_empty %] checked [% END %]>
+                </div>
+            </div>
+        </fieldset>
+
+        <!-- Subgroup: Media-gedrag -->
+        <fieldset class="marantz-subgroup">
+            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_MEDIA_BEHAVIOR" | string %]</legend>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]pause_on_off_or_source_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_PAUSE_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input name="[% p_pause %]" id="[% r_prefix %]pause_on_off_or_source_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_pause %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]resume_on_source_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_RESUME_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input name="[% p_resume %]" id="[% r_prefix %]resume_on_source_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_resume %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]power_off_on_idle_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input name="[% p_idle %]" id="[% r_prefix %]power_off_on_idle_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_idle %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label sub" for="[% r_prefix %]idle_timeout_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input type="number" min="1" max="180" class="stdedit" name="[% p_idle_min %]" id="[% r_prefix %]idle_timeout_[% z_suffix %]" value="[% prefs.$p_idle_min || 10 %]" style="width: 70px;">
+                </div>
+            </div>
+        </fieldset>
+
+        <!-- Subgroup: Volumeinstellingen -->
+        <fieldset class="marantz-subgroup">
+            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_VOLUME_SETTINGS" | string %]</legend>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]set_volume_on_power_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input name="[% p_set_vol %]" id="[% r_prefix %]set_volume_on_power_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_set_vol %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label sub" for="[% r_prefix %]power_volume_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input type="number" min="0" max="98" class="stdedit" name="[% p_vol %]" id="[% r_prefix %]power_volume_[% z_suffix %]" value="[% prefs.$p_vol || default_power_vol %]" style="width: 70px;">
+                </div>
+            </div>
+        </fieldset>
+    </fieldset>
+[% END %]
+
 <div class="marantz-settings">
     <script type="text/javascript">
+    var MARANTZ_ZONE_PREFIXES = ['z1', 'z2', 'r2_z1', 'r2_z2'];
+
+    function getMarantzWebroot() {
+        var webroot = "[% webroot %]" || "";
+        if (webroot && webroot.charAt(webroot.length - 1) !== '/') {
+            webroot += "/";
+        }
+        return webroot;
+    }
+
     function switchMarantzTab(tabName) {
+        var isR2 = (tabName === 'r2');
         var btnR1 = document.getElementById('tab_btn_r1');
         var btnR2 = document.getElementById('tab_btn_r2');
         var panelR1 = document.getElementById('tab_panel_r1');
         var panelR2 = document.getElementById('tab_panel_r2');
         var hiddenTab = document.getElementById('active_marantz_tab');
 
-        if (tabName === 'r2') {
-            if (btnR1) btnR1.className = 'marantz-tab-btn';
-            if (btnR2) btnR2.className = 'marantz-tab-btn active';
-            if (panelR1) panelR1.style.display = 'none';
-            if (panelR2) panelR2.style.display = 'block';
-            if (hiddenTab) hiddenTab.value = 'r2';
-            try { localStorage.setItem('marantz_active_tab', 'r2'); } catch(e) {}
-        } else {
-            if (btnR1) btnR1.className = 'marantz-tab-btn active';
-            if (btnR2) btnR2.className = 'marantz-tab-btn';
-            if (panelR1) panelR1.style.display = 'block';
-            if (panelR2) panelR2.style.display = 'none';
-            if (hiddenTab) hiddenTab.value = 'r1';
-            try { localStorage.setItem('marantz_active_tab', 'r1'); } catch(e) {}
-        }
+        if (btnR1) btnR1.className = isR2 ? 'marantz-tab-btn' : 'marantz-tab-btn active';
+        if (btnR2) btnR2.className = isR2 ? 'marantz-tab-btn active' : 'marantz-tab-btn';
+        if (panelR1) panelR1.style.display = isR2 ? 'none' : 'block';
+        if (panelR2) panelR2.style.display = isR2 ? 'block' : 'none';
+        if (hiddenTab) hiddenTab.value = isR2 ? 'r2' : 'r1';
+        try { localStorage.setItem('marantz_active_tab', isR2 ? 'r2' : 'r1'); } catch(e) {}
     }
 
     function checkManualMac(prefix, val) {
@@ -194,6 +520,7 @@
             document.getElementById('mac_' + prefix + '_input').focus();
         }
     }
+
     function cancelManualMac(prefix) {
         document.getElementById('mac_' + prefix + '_manual_wrap').style.display = 'none';
         document.getElementById('mac_' + prefix + '_select_wrap').style.display = 'inline-flex';
@@ -202,32 +529,35 @@
         document.getElementById('mac_' + prefix + '_select').value = '';
     }
 
-    function checkManualRoomPreset(prefix, val) {
-        var select = document.getElementById('room_preset_' + prefix);
-        var customWrap = document.getElementById('room_preset_' + prefix + '_custom_wrap');
-        var customInput = document.getElementById('room_preset_' + prefix + '_custom');
+    function _toggleCustomSelect(selectId, wrapId, inputId, prefName, enableCustom) {
+        var select = document.getElementById(selectId);
+        var customWrap = document.getElementById(wrapId);
+        var customInput = document.getElementById(inputId);
         if (!select || !customWrap || !customInput) return;
 
-        if (val === '__CUSTOM__') {
+        if (enableCustom) {
             select.style.display = 'none';
             customWrap.style.display = 'inline-flex';
-            customInput.name = 'pref_room_preset_' + prefix;
+            customInput.name = prefName;
             select.name = '';
             customInput.focus();
+        } else {
+            customWrap.style.display = 'none';
+            select.style.display = 'inline-block';
+            select.name = prefName;
+            customInput.name = '';
+            select.value = '';
+        }
+    }
+
+    function checkManualRoomPreset(prefix, val) {
+        if (val === '__CUSTOM__') {
+            _toggleCustomSelect('room_preset_' + prefix, 'room_preset_' + prefix + '_custom_wrap', 'room_preset_' + prefix + '_custom', 'pref_room_preset_' + prefix, true);
         }
     }
 
     function cancelCustomRoomPreset(prefix) {
-        var select = document.getElementById('room_preset_' + prefix);
-        var customWrap = document.getElementById('room_preset_' + prefix + '_custom_wrap');
-        var customInput = document.getElementById('room_preset_' + prefix + '_custom');
-        if (!select || !customWrap || !customInput) return;
-
-        customWrap.style.display = 'none';
-        select.style.display = 'inline-block';
-        select.name = 'pref_room_preset_' + prefix;
-        customInput.name = '';
-        select.value = '';
+        _toggleCustomSelect('room_preset_' + prefix, 'room_preset_' + prefix + '_custom_wrap', 'room_preset_' + prefix + '_custom', 'pref_room_preset_' + prefix, false);
     }
 
     function togglePlaylistType(prefix, val) {
@@ -235,41 +565,36 @@
         var dplRow = document.getElementById('dynamic_playlist_row_' + prefix);
         if (!stdRow || !dplRow) return;
 
-        if (val === 'dynamic') {
-            stdRow.style.display = 'none';
-            dplRow.style.display = 'flex';
-        } else {
-            stdRow.style.display = 'flex';
-            dplRow.style.display = 'none';
-        }
+        stdRow.style.display = (val === 'dynamic') ? 'none' : 'flex';
+        dplRow.style.display = (val === 'dynamic') ? 'flex' : 'none';
     }
 
     function checkManualDynamicPl(prefix, val) {
-        var select = document.getElementById('dynamic_playlist_' + prefix);
-        var customWrap = document.getElementById('dynamic_playlist_' + prefix + '_custom_wrap');
-        var customInput = document.getElementById('dynamic_playlist_' + prefix + '_custom');
-        if (!select || !customWrap || !customInput) return;
-
         if (val === '__CUSTOM__') {
-            select.style.display = 'none';
-            customWrap.style.display = 'inline-flex';
-            customInput.name = 'pref_dynamic_playlist_' + prefix;
-            select.name = '';
-            customInput.focus();
+            _toggleCustomSelect('dynamic_playlist_' + prefix, 'dynamic_playlist_' + prefix + '_custom_wrap', 'dynamic_playlist_' + prefix + '_custom', 'pref_dynamic_playlist_' + prefix, true);
         }
     }
 
     function cancelCustomDynamicPl(prefix) {
-        var select = document.getElementById('dynamic_playlist_' + prefix);
-        var customWrap = document.getElementById('dynamic_playlist_' + prefix + '_custom_wrap');
-        var customInput = document.getElementById('dynamic_playlist_' + prefix + '_custom');
-        if (!select || !customWrap || !customInput) return;
+        _toggleCustomSelect('dynamic_playlist_' + prefix, 'dynamic_playlist_' + prefix + '_custom_wrap', 'dynamic_playlist_' + prefix + '_custom', 'pref_dynamic_playlist_' + prefix, false);
+    }
 
-        customWrap.style.display = 'none';
-        select.style.display = 'inline-block';
-        select.name = 'pref_dynamic_playlist_' + prefix;
-        customInput.name = '';
-        select.value = '';
+    function _showZoneStatusBadges(badgeIds, count, foundText, emptyText) {
+        for (var b = 0; b < badgeIds.length; b++) {
+            var badge = document.getElementById(badgeIds[b]);
+            if (!badge) continue;
+            badge.style.display = 'inline-block';
+            if (count > 0) {
+                badge.style.color = '#15803d';
+                badge.innerText = count + ' ' + foundText;
+            } else {
+                badge.style.color = '#b45309';
+                badge.innerText = emptyText;
+            }
+            (function(el) {
+                setTimeout(function() { if (el) el.style.display = 'none'; }, 5000);
+            })(badge);
+        }
     }
 
     function refreshPlaylists(btn) {
@@ -279,16 +604,12 @@
             btn.value = "[% 'PLUGIN_MARANTZHTTP_UPDATING_PLAYLISTS' | string %]";
         }
 
-        var webroot = "[% webroot %]" || "";
-        if (webroot && webroot.charAt(webroot.length - 1) !== '/') {
-            webroot += "/";
-        }
+        var webroot = getMarantzWebroot();
 
         function updateSelectElements(playlists) {
-            var selects = ['playlist_z1', 'playlist_z2', 'playlist_r2_z1', 'playlist_r2_z2'];
-            var count = 0;
-            for (var s = 0; s < selects.length; s++) {
-                var el = document.getElementById(selects[s]);
+            var count = playlists ? playlists.length : 0;
+            for (var s = 0; s < MARANTZ_ZONE_PREFIXES.length; s++) {
+                var el = document.getElementById('playlist_' + MARANTZ_ZONE_PREFIXES[s]);
                 if (!el) continue;
                 var curVal = el.value;
                 el.options.length = 0;
@@ -299,7 +620,6 @@
                 el.appendChild(defaultOpt);
 
                 if (playlists && playlists.length > 0) {
-                    count = playlists.length;
                     for (var i = 0; i < playlists.length; i++) {
                         var p = playlists[i];
                         var opt = document.createElement('option');
@@ -313,25 +633,8 @@
                 }
             }
 
-            var badges = ['playlist_status_badge', 'playlist_status_badge_z1', 'playlist_status_badge_z2', 'playlist_status_badge_r2_z1', 'playlist_status_badge_r2_z2'];
-            for (var b = 0; b < badges.length; b++) {
-                var statusBadge = document.getElementById(badges[b]);
-                if (statusBadge) {
-                    statusBadge.style.display = 'inline-block';
-                    if (count > 0) {
-                        statusBadge.style.color = '#15803d';
-                        statusBadge.innerText = count + ' [% "PLUGIN_MARANTZHTTP_PLAYLISTS_UPDATED" | string %]';
-                    } else {
-                        statusBadge.style.color = '#b45309';
-                        statusBadge.innerText = '[% "PLUGIN_MARANTZHTTP_NO_PLAYLISTS_FOUND" | string %]';
-                    }
-                    (function(badge) {
-                        setTimeout(function() {
-                            if (badge) badge.style.display = 'none';
-                        }, 5000);
-                    })(statusBadge);
-                }
-            }
+            var badges = ['playlist_status_badge'].concat(MARANTZ_ZONE_PREFIXES.map(function(p) { return 'playlist_status_badge_' + p; }));
+            _showZoneStatusBadges(badges, count, '[% "PLUGIN_MARANTZHTTP_PLAYLISTS_UPDATED" | string %]', '[% "PLUGIN_MARANTZHTTP_NO_PLAYLISTS_FOUND" | string %]');
 
             if (btn) {
                 btn.disabled = false;
@@ -339,51 +642,40 @@
             }
         }
 
-        // Strategy 1: LMS Native JSON-RPC
-        var rpcUrl = webroot + "jsonrpc.js";
-        var rpcData = {
-            id: 1,
-            method: 'slim.request',
-            params: ['', ['playlists', 0, 1000, 'tags:u']]
-        };
-
-        fetch(rpcUrl, {
+        fetch(webroot + "jsonrpc.js", {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(rpcData)
+            body: JSON.stringify({
+                id: 1,
+                method: 'slim.request',
+                params: ['', ['playlists', 0, 1000, 'tags:u']]
+            })
         })
         .then(function(r) { return r.json(); })
         .then(function(res) {
             var items = (res && res.result && res.result.playlists_loop) || [];
             if (items.length > 0) {
-                var formatted = items.map(function(item) {
+                updateSelectElements(items.map(function(item) {
                     return {
                         id: item.url || item.playlist || item.id,
                         title: item.playlist || item.title || item.url,
                         url: item.url
                     };
-                });
-                updateSelectElements(formatted);
+                }));
             } else {
                 throw new Error('Empty JSON-RPC loop');
             }
         })
-        .catch(function(err) {
-            // Strategy 2: Plugin Custom JSON endpoint
-            var pluginUrl = webroot + "plugins/MarantzHTTP/playlists.json";
-            fetch(pluginUrl, { cache: 'no-store' })
+        .catch(function() {
+            fetch(webroot + "plugins/MarantzHTTP/playlists.json", { cache: 'no-store' })
                 .then(function(res) {
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     return res.json();
                 })
                 .then(function(data) {
-                    if (data && data.playlists && data.playlists.length > 0) {
-                        updateSelectElements(data.playlists);
-                    } else {
-                        updateSelectElements([]);
-                    }
+                    updateSelectElements((data && data.playlists) || []);
                 })
-                .catch(function(finalErr) {
+                .catch(function() {
                     if (btn) {
                         btn.disabled = false;
                         btn.value = originalText;
@@ -393,9 +685,6 @@
     }
 
     function updateDynamicSelectElements(dynamicPlaylists) {
-        var selects = ['dynamic_playlist_z1', 'dynamic_playlist_z2', 'dynamic_playlist_r2_z1', 'dynamic_playlist_r2_z2'];
-        var count = 0;
-
         function cleanBase(str) {
             if (!str) return '';
             var s = str.toLowerCase();
@@ -414,16 +703,14 @@
                 var pid = item.id || item.title || '';
                 if (!pid) continue;
                 var normKey = cleanBase(pid) || pid.toLowerCase();
-
                 if (seenInput[normKey]) continue;
                 seenInput[normKey] = true;
                 uniquePlaylists.push(item);
             }
         }
-        count = uniquePlaylists.length;
 
-        for (var s = 0; s < selects.length; s++) {
-            var el = document.getElementById(selects[s]);
+        for (var s = 0; s < MARANTZ_ZONE_PREFIXES.length; s++) {
+            var el = document.getElementById('dynamic_playlist_' + MARANTZ_ZONE_PREFIXES[s]);
             if (!el) continue;
             var curVal = el.value;
             el.options.length = 0;
@@ -435,19 +722,16 @@
 
             var found = false;
             var seenInSelect = {};
-
             for (var i = 0; i < uniquePlaylists.length; i++) {
                 var p = uniquePlaylists[i];
                 var pid = p.id || p.title || '';
                 var key = cleanBase(pid) || pid.toLowerCase();
-
                 if (seenInSelect[key]) continue;
                 seenInSelect[key] = true;
 
                 var opt = document.createElement('option');
                 opt.value = pid;
                 opt.text = p.title || pid;
-
                 if (curVal && (pid.toLowerCase() === curVal.toLowerCase() || (key && key === cleanBase(curVal)))) {
                     opt.selected = true;
                     found = true;
@@ -469,23 +753,8 @@
             el.appendChild(customOpt);
         }
 
-        var badges = ['dynamic_status_badge_z1', 'dynamic_status_badge_z2', 'dynamic_status_badge_r2_z1', 'dynamic_status_badge_r2_z2'];
-        for (var b = 0; b < badges.length; b++) {
-            var statusBadge = document.getElementById(badges[b]);
-            if (statusBadge) {
-                statusBadge.style.display = 'inline-block';
-                if (count > 0) {
-                    statusBadge.style.color = '#15803d';
-                    statusBadge.innerText = count + ' [% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLISTS_UPDATED" | string %]';
-                } else {
-                    statusBadge.style.color = '#b45309';
-                    statusBadge.innerText = '[% "PLUGIN_MARANTZHTTP_NO_DYNAMIC_PLAYLISTS_FOUND" | string %]';
-                }
-                (function(badge) {
-                    setTimeout(function() { if (badge) badge.style.display = 'none'; }, 5000);
-                })(statusBadge);
-            }
-        }
+        var badges = MARANTZ_ZONE_PREFIXES.map(function(p) { return 'dynamic_status_badge_' + p; });
+        _showZoneStatusBadges(badges, uniquePlaylists.length, '[% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLISTS_UPDATED" | string %]', '[% "PLUGIN_MARANTZHTTP_NO_DYNAMIC_PLAYLISTS_FOUND" | string %]');
     }
 
     function refreshDynamicPlaylists(btn) {
@@ -495,29 +764,19 @@
             btn.value = "[% 'PLUGIN_MARANTZHTTP_UPDATING_PLAYLISTS' | string %]";
         }
 
-        var webroot = "[% webroot %]" || "";
-        if (webroot && webroot.charAt(webroot.length - 1) !== '/') {
-            webroot += "/";
-        }
-
-        var pluginUrl = webroot + "plugins/MarantzHTTP/playlists.json";
-        fetch(pluginUrl, { cache: 'no-store' })
+        fetch(getMarantzWebroot() + "plugins/MarantzHTTP/playlists.json", { cache: 'no-store' })
             .then(function(res) {
                 if (!res.ok) throw new Error('HTTP ' + res.status);
                 return res.json();
             })
             .then(function(data) {
-                if (data && data.dynamic_playlists && data.dynamic_playlists.length > 0) {
-                    updateDynamicSelectElements(data.dynamic_playlists);
-                } else {
-                    updateDynamicSelectElements([]);
-                }
+                updateDynamicSelectElements((data && data.dynamic_playlists) || []);
                 if (btn) {
                     btn.disabled = false;
                     btn.value = originalText;
                 }
             })
-            .catch(function(err) {
+            .catch(function() {
                 if (btn) {
                     btn.disabled = false;
                     btn.value = originalText;
@@ -533,19 +792,14 @@
             btn.value = "[% 'PLUGIN_MARANTZHTTP_DETECTING_RECEIVER' | string %]";
         }
 
-        var webroot = "[% webroot %]" || "";
-        if (webroot && webroot.charAt(webroot.length - 1) !== '/') {
-            webroot += "/";
-        }
-
-        var ipInput = (recIdx === 2) ? document.getElementById('r2_ip') : document.getElementById('ip');
-        var portInput = (recIdx === 2) ? document.getElementById('r2_port') : document.getElementById('port');
+        var rPrefix = (recIdx === 2) ? 'r2_' : '';
+        var ipInput = document.getElementById(rPrefix + 'ip');
+        var portInput = document.getElementById(rPrefix + 'port');
         var ip = ipInput ? ipInput.value : '';
         var port = portInput ? portInput.value : '8080';
+        var badge = document.getElementById(recIdx === 2 ? 'sound_mode_status_badge_r2' : 'sound_mode_status_badge');
 
-        var badge = (recIdx === 2) ? document.getElementById('sound_mode_status_badge_r2') : document.getElementById('sound_mode_status_badge');
-
-        var detectUrl = webroot + "plugins/MarantzHTTP/detect.json?rec=" + recIdx + "&ip=" + encodeURIComponent(ip) + "&port=" + encodeURIComponent(port);
+        var detectUrl = getMarantzWebroot() + "plugins/MarantzHTTP/detect.json?rec=" + recIdx + "&ip=" + encodeURIComponent(ip) + "&port=" + encodeURIComponent(port);
         fetch(detectUrl, { cache: 'no-store' })
             .then(function(res) {
                 if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -562,7 +816,8 @@
                         badge.style.color = '#15803d';
                         badge.innerText = '✓ ' + (data.model || 'Receiver ' + recIdx) + ' gedetecteerd (Actieve modus: ' + (data.current_sound_mode || 'STEREO') + ')';
                     }
-                    var smSelect = (recIdx === 2) ? document.getElementById('sound_mode_r2_z1') : document.getElementById('sound_mode_z1');
+                    var uiSuffix = (recIdx === 2) ? 'r2_z1' : 'z1';
+                    var smSelect = document.getElementById('sound_mode_' + uiSuffix);
                     if (smSelect && data.sound_modes && data.sound_modes.length > 0) {
                         var curVal = data.detected_cmd || smSelect.value;
                         smSelect.options.length = 0;
@@ -582,20 +837,16 @@
                             smSelect.appendChild(opt);
                         }
                     }
-                    var chk = (recIdx === 2) ? document.getElementById('set_sound_mode_on_power_r2_z1') : document.getElementById('set_sound_mode_on_power_z1');
+                    var chk = document.getElementById('set_sound_mode_on_power_' + uiSuffix);
                     if (chk && !chk.checked) chk.checked = true;
-                } else {
-                    if (badge) {
-                        badge.style.display = 'inline-block';
-                        badge.style.color = '#dc2626';
-                        badge.innerText = '✕ ' + ((data && data.error) || '[% "PLUGIN_MARANTZHTTP_RECEIVER_NOT_REACHABLE" | string %]');
-                    }
+                } else if (badge) {
+                    badge.style.display = 'inline-block';
+                    badge.style.color = '#dc2626';
+                    badge.innerText = '✕ ' + ((data && data.error) || '[% "PLUGIN_MARANTZHTTP_RECEIVER_NOT_REACHABLE" | string %]');
                 }
-                setTimeout(function() {
-                    if (badge) badge.style.display = 'none';
-                }, 6000);
+                setTimeout(function() { if (badge) badge.style.display = 'none'; }, 6000);
             })
-            .catch(function(err) {
+            .catch(function() {
                 if (btn) {
                     btn.disabled = false;
                     btn.value = originalText;
@@ -604,25 +855,17 @@
                     badge.style.display = 'inline-block';
                     badge.style.color = '#b45309';
                     badge.innerText = '[% "PLUGIN_MARANTZHTTP_RECEIVER_NOT_REACHABLE" | string %]';
-                    setTimeout(function() {
-                        if (badge) badge.style.display = 'none';
-                    }, 5000);
+                    setTimeout(function() { if (badge) badge.style.display = 'none'; }, 5000);
                 }
             });
     }
 
     window.addEventListener('load', function() {
-        var el1 = document.getElementById('playlist_type_z1');
-        if (el1) togglePlaylistType('z1', el1.value);
-
-        var el2 = document.getElementById('playlist_type_z2');
-        if (el2) togglePlaylistType('z2', el2.value);
-
-        var elR2Z1 = document.getElementById('playlist_type_r2_z1');
-        if (elR2Z1) togglePlaylistType('r2_z1', elR2Z1.value);
-
-        var elR2Z2 = document.getElementById('playlist_type_r2_z2');
-        if (elR2Z2) togglePlaylistType('r2_z2', elR2Z2.value);
+        for (var i = 0; i < MARANTZ_ZONE_PREFIXES.length; i++) {
+            var p = MARANTZ_ZONE_PREFIXES[i];
+            var el = document.getElementById('playlist_type_' + p);
+            if (el) togglePlaylistType(p, el.value);
+        }
 
         var savedTab = 'r1';
         try {
@@ -644,500 +887,53 @@
         </button>
     </div>
 
-    <!-- ====================================================================== -->
-    <!-- TAB 1: RECEIVER 1 (PRIMARY)                                            -->
-    <!-- ====================================================================== -->
+    <!-- TAB 1: RECEIVER 1 (PRIMARY) -->
     <div id="tab_panel_r1" class="marantz-tab-panel">
-        <!-- 1. Algemene Netwerkinstellingen -->
-        <fieldset class="marantz-group">
-            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_GENERAL" | string %]</legend>
-            
-            <div class="marantz-row">
-                <label class="marantz-label" for="ip">[% "PLUGIN_MARANTZHTTP_IP" | string %]</label>
-                <div class="marantz-info-col">
-                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_IP_DESC' | string %]">i</span>
-                </div>
-                <div class="marantz-control">
-                    <input type="text" class="stdedit" name="pref_ip" id="ip" value="[% prefs.pref_ip %]" placeholder="192.168.1.100" style="width: 200px;">
-                </div>
-            </div>
+        [% INCLUDE marantz_receiver_general
+            r_prefix       = ''
+            section_key    = 'PLUGIN_MARANTZHTTP_SECTION_GENERAL'
+            ip_desc_key    = 'PLUGIN_MARANTZHTTP_IP_DESC'
+            port_desc_key  = 'PLUGIN_MARANTZHTTP_PORT_DESC'
+            ip_placeholder = '192.168.1.100'
+        %]
 
-            <div class="marantz-row">
-                <label class="marantz-label" for="port">[% "PLUGIN_MARANTZHTTP_PORT" | string %]</label>
-                <div class="marantz-info-col">
-                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PORT_DESC' | string %]">i</span>
-                </div>
-                <div class="marantz-control">
-                    <input type="text" class="stdedit" name="pref_port" id="port" value="[% prefs.pref_port || '8080' %]" style="width: 100px;">
-                </div>
-            </div>
+        [% INCLUDE marantz_zone_config
+            rec               = 1
+            r_prefix          = ''
+            z_suffix          = 'z1'
+            ui_prefix         = 'z1'
+            section_key       = 'PLUGIN_MARANTZHTTP_SECTION_MAIN_ZONE'
+            mac_label_key     = 'PLUGIN_MARANTZHTTP_MAC_Z1'
+            mac_desc_key      = 'PLUGIN_MARANTZHTTP_MAC_Z1_DESC'
+            mac_placeholder   = '00:04:20:xx:xx:xx'
+            selected_key      = 'selected_z1'
+            sources_list      = sources_z1
+            is_main_zone      = 1
+            sound_modes_list  = sound_modes_z1
+            room_presets_list = room_presets_z1
+            detect_btn_key    = 'PLUGIN_MARANTZHTTP_DETECT_RECEIVER'
+            detect_badge_id   = 'sound_mode_status_badge'
+            default_power_vol = 40
+        %]
 
-            <div class="marantz-row">
-                <label class="marantz-label" for="sync_volume">[% "PLUGIN_MARANTZHTTP_SYNC_VOLUME" | string %]</label>
-                <div class="marantz-info-col">
-                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SYNC_VOLUME_DESC' | string %]">i</span>
-                </div>
-                <div class="marantz-control">
-                    <input name="pref_sync_volume" id="sync_volume" value="1" type="checkbox" [% IF prefs.pref_sync_volume %] checked [% END %]>
-                </div>
-            </div>
-
-            <div class="marantz-row">
-                <label class="marantz-label" for="poll_interval">[% "PLUGIN_MARANTZHTTP_POLL_INTERVAL" | string %]</label>
-                <div class="marantz-info-col">
-                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_POLL_INTERVAL_DESC' | string %]">i</span>
-                </div>
-                <div class="marantz-control">
-                    <input type="number" min="1" max="10" class="stdedit" name="pref_poll_interval" id="poll_interval" value="[% prefs.pref_poll_interval || 2 %]" style="width: 100px;">
-                </div>
-            </div>
-        </fieldset>
-
-        <!-- 2. Hoofdzone (Zone 1) -->
-        <fieldset class="marantz-group">
-            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_MAIN_ZONE" | string %]</legend>
-
-            <div class="marantz-row">
-                <label class="marantz-label" for="mac_z1_select">[% "PLUGIN_MARANTZHTTP_MAC_Z1" | string %]</label>
-                <div class="marantz-info-col">
-                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_MAC_Z1_DESC' | string %]">i</span>
-                </div>
-                <div class="marantz-control">
-                    <span id="mac_z1_select_wrap">
-                        <select class="stdedit" name="pref_mac_z1" id="mac_z1_select" onchange="checkManualMac('z1', this.value)" style="min-width: 250px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                            [% FOREACH player = available_players %]
-                                <option value="[% player.id %]" [% IF player.selected_z1 %]selected[% END %]>[% player.name %]</option>
-                            [% END %]
-                            <option value="__MANUAL__">[% "PLUGIN_MARANTZHTTP_ENTER_MANUALLY" | string %]</option>
-                        </select>
-                    </span>
-                    <span id="mac_z1_manual_wrap" style="display: none; align-items: center;">
-                        <input type="text" class="stdedit" id="mac_z1_input" value="[% prefs.pref_mac_z1 %]" placeholder="00:04:20:xx:xx:xx" style="width: 180px;">
-                        <input type="button" class="stdbtn" onclick="cancelManualMac('z1')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                    </span>
-                </div>
-            </div>
-
-            <!-- Subgroup: Power & Ingang -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_POWER_INPUT" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="power_on_z1">[% "PLUGIN_MARANTZHTTP_POWER_ON_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_power_on_z1" id="power_on_z1" value="1" type="checkbox" [% IF prefs.pref_power_on_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="source_z1">[% "PLUGIN_MARANTZHTTP_SOURCE_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <select class="stdedit" name="pref_source_z1" id="source_z1" style="min-width: 140px;">
-                            [% FOREACH src = sources_z1 %]
-                                <option value="[% src.value %]" [% IF prefs.pref_source_z1 == src.value %]selected[% END %]>[% src.name %]</option>
-                            [% END %]
-                        </select>
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Geluidsmodus bij Opstarten -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_SOUND_MODE" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="set_sound_mode_on_power_z1">[% "PLUGIN_MARANTZHTTP_SET_SOUND_MODE_ON_POWER_Z1" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SET_SOUND_MODE_ON_POWER_Z1_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_set_sound_mode_on_power_z1" id="set_sound_mode_on_power_z1" value="1" type="checkbox" [% IF prefs.pref_set_sound_mode_on_power_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="sound_mode_z1">[% "PLUGIN_MARANTZHTTP_SOUND_MODE_Z1" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SOUND_MODE_Z1_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
-                        <select class="stdedit" name="pref_sound_mode_z1" id="sound_mode_z1" style="min-width: 250px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_SOUND_MODE_KEEP_CURRENT" | string %] --</option>
-                            [% FOREACH sm = sound_modes_z1 %]
-                                <option value="[% sm.value %]" [% IF prefs.pref_sound_mode_z1 == sm.value %]selected[% END %] title="[% sm.desc %]">[% sm.name %]</option>
-                            [% END %]
-                        </select>
-                        <input type="button" class="stdbtn" onclick="detectReceiverCapabilities(this, 1)" value="[% 'PLUGIN_MARANTZHTTP_DETECT_RECEIVER' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                        <span id="sound_mode_status_badge" style="display: none; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Dirac / Audyssey Preset bij Opstarten -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_ROOM_PRESET" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="set_room_preset_on_power_z1">[% "PLUGIN_MARANTZHTTP_SET_ROOM_PRESET_ON_POWER_Z1" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SET_ROOM_PRESET_ON_POWER_Z1_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_set_room_preset_on_power_z1" id="set_room_preset_on_power_z1" value="1" type="checkbox" [% IF prefs.pref_set_room_preset_on_power_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="room_preset_z1">[% "PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
-                        <select class="stdedit" name="pref_room_preset_z1" id="room_preset_z1" onchange="checkManualRoomPreset('z1', this.value)" style="min-width: 250px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_ROOM_PRESET_KEEP_CURRENT" | string %] --</option>
-                            [% FOREACH rp = room_presets_z1 %]
-                                <option value="[% rp.value %]" [% IF prefs.pref_room_preset_z1 == rp.value %]selected[% END %] title="[% rp.desc %]">[% rp.name %]</option>
-                            [% END %]
-                            <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_ROOM_PRESET_MANUALLY" | string %]</option>
-                        </select>
-                        <span id="room_preset_z1_custom_wrap" style="display: none; align-items: center;">
-                            <input type="text" class="stdedit" id="room_preset_z1_custom" value="[% prefs.pref_room_preset_z1 %]" placeholder="Bijv. SPPR 1 of PSDIRAC 1" style="width: 180px;">
-                            <input type="button" class="stdbtn" onclick="cancelCustomRoomPreset('z1')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                        </span>
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Playlist bij Opstarten -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_PLAYLIST_STARTUP" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="play_playlist_on_power_z1">[% "PLUGIN_MARANTZHTTP_PLAY_PLAYLIST_ON_POWER" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_play_playlist_on_power_z1" id="play_playlist_on_power_z1" value="1" type="checkbox" [% IF prefs.pref_play_playlist_on_power_z1 %] checked [% END %]>
-                    </div>
-                </div>
-
-                <div class="marantz-row" id="playlist_type_row_z1">
-                    <label class="marantz-label" for="playlist_type_z1">[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <select class="stdedit" name="pref_playlist_type_z1" id="playlist_type_z1" onchange="togglePlaylistType('z1', this.value)" style="min-width: 260px;">
-                            <option value="standard" [% IF !prefs.pref_playlist_type_z1 || prefs.pref_playlist_type_z1 == 'standard' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_STANDARD" | string %]</option>
-                            <option value="dynamic" [% IF prefs.pref_playlist_type_z1 == 'dynamic' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DYNAMIC" | string %]</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="marantz-row" id="standard_playlist_row_z1">
-                    <label class="marantz-label" for="playlist_z1">[% "PLUGIN_MARANTZHTTP_PLAYLIST_SELECT" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                        <select class="stdedit" name="pref_playlist_z1" id="playlist_z1" style="width: 320px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                            [% FOREACH pl = available_playlists %]
-                                <option value="[% pl.id %]" [% IF prefs.pref_playlist_z1 == pl.id %]selected[% END %]>[% pl.title %]</option>
-                            [% END %]
-                        </select>
-                        <input type="button" class="stdbtn" onclick="refreshPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                        <span id="playlist_status_badge_z1" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                    </div>
-                </div>
-
-                <div class="marantz-row" id="dynamic_playlist_row_z1" style="display: none;">
-                    <label class="marantz-label" for="dynamic_playlist_z1">[% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_SELECT" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                        <select class="stdedit" name="pref_dynamic_playlist_z1" id="dynamic_playlist_z1" onchange="checkManualDynamicPl('z1', this.value)" style="width: 320px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                            [% FOREACH dpl = available_dynamic_playlists %]
-                                <option value="[% dpl.id %]" [% IF prefs.pref_dynamic_playlist_z1 == dpl.id || prefs.pref_dynamic_playlist_z1 == dpl.raw_name || prefs.pref_dynamic_playlist_z1 == dpl.clean_id %]selected[% END %]>[% dpl.title %]</option>
-                            [% END %]
-                            <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_DYNAMIC_MANUALLY" | string %]</option>
-                        </select>
-                        <span id="dynamic_playlist_z1_custom_wrap" style="display: none; align-items: center;">
-                            <input type="text" class="stdedit" id="dynamic_playlist_z1_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
-                            <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('z1')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                        </span>
-                        <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                        <span id="dynamic_status_badge_z1" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                    </div>
-                </div>
-
-                <div class="marantz-row">
-                    <label class="marantz-label" for="shuffle_z1">[% "PLUGIN_MARANTZHTTP_SHUFFLE_MODE" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <select class="stdedit" name="pref_shuffle_z1" id="shuffle_z1" style="min-width: 180px;">
-                            <option value="0" [% IF !prefs.pref_shuffle_z1 || prefs.pref_shuffle_z1 == '0' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_OFF" | string %]</option>
-                            <option value="1" [% IF prefs.pref_shuffle_z1 == '1' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_SONGS" | string %]</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="play_only_if_empty_z1">[% "PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_play_only_if_empty_z1" id="play_only_if_empty_z1" value="1" type="checkbox" [% IF prefs.pref_play_only_if_empty_z1 %] checked [% END %]>
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Media-gedrag -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_MEDIA_BEHAVIOR" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="pause_on_off_or_source_z1">[% "PLUGIN_MARANTZHTTP_PAUSE_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_pause_on_off_or_source_z1" id="pause_on_off_or_source_z1" value="1" type="checkbox" [% IF prefs.pref_pause_on_off_or_source_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="resume_on_source_z1">[% "PLUGIN_MARANTZHTTP_RESUME_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_resume_on_source_z1" id="resume_on_source_z1" value="1" type="checkbox" [% IF prefs.pref_resume_on_source_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="power_off_on_idle_z1">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_power_off_on_idle_z1" id="power_off_on_idle_z1" value="1" type="checkbox" [% IF prefs.pref_power_off_on_idle_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label sub" for="idle_timeout_z1">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input type="number" min="1" max="180" class="stdedit" name="pref_idle_timeout_z1" id="idle_timeout_z1" value="[% prefs.pref_idle_timeout_z1 || 10 %]" style="width: 70px;">
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Volumeinstellingen -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_VOLUME_SETTINGS" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="set_volume_on_power_z1">[% "PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_set_volume_on_power_z1" id="set_volume_on_power_z1" value="1" type="checkbox" [% IF prefs.pref_set_volume_on_power_z1 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label sub" for="power_volume_z1">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input type="number" min="0" max="98" class="stdedit" name="pref_power_volume_z1" id="power_volume_z1" value="[% prefs.pref_power_volume_z1 || 40 %]" style="width: 70px;">
-                    </div>
-                </div>
-            </fieldset>
-        </fieldset>
-
-        <!-- 3. Zone 2 (Receiver 1) -->
-        <fieldset class="marantz-group">
-            <legend>[% "PLUGIN_MARANTZHTTP_SECTION_ZONE_2" | string %]</legend>
-
-            <div class="marantz-row">
-                <label class="marantz-label" for="mac_z2_select">[% "PLUGIN_MARANTZHTTP_MAC_Z2" | string %]</label>
-                <div class="marantz-info-col">
-                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_MAC_Z2_DESC' | string %]">i</span>
-                </div>
-                <div class="marantz-control">
-                    <span id="mac_z2_select_wrap">
-                        <select class="stdedit" name="pref_mac_z2" id="mac_z2_select" onchange="checkManualMac('z2', this.value)" style="min-width: 250px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                            [% FOREACH player = available_players %]
-                                <option value="[% player.id %]" [% IF player.selected_z2 %]selected[% END %]>[% player.name %]</option>
-                            [% END %]
-                            <option value="__MANUAL__">[% "PLUGIN_MARANTZHTTP_ENTER_MANUALLY" | string %]</option>
-                        </select>
-                    </span>
-                    <span id="mac_z2_manual_wrap" style="display: none; align-items: center;">
-                        <input type="text" class="stdedit" id="mac_z2_input" value="[% prefs.pref_mac_z2 %]" placeholder="00:04:20:yy:yy:yy" style="width: 180px;">
-                        <input type="button" class="stdbtn" onclick="cancelManualMac('z2')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                    </span>
-                </div>
-            </div>
-
-            <!-- Subgroup: Power & Ingang -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_POWER_INPUT" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="power_on_z2">[% "PLUGIN_MARANTZHTTP_POWER_ON_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_power_on_z2" id="power_on_z2" value="1" type="checkbox" [% IF prefs.pref_power_on_z2 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="source_z2">[% "PLUGIN_MARANTZHTTP_SOURCE_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <select class="stdedit" name="pref_source_z2" id="source_z2" style="min-width: 150px;">
-                            [% FOREACH src = sources_z2 %]
-                                <option value="[% src.value %]" [% IF prefs.pref_source_z2 == src.value %]selected[% END %]>[% src.name %]</option>
-                            [% END %]
-                        </select>
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Playlist bij Opstarten (Zone 2) -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_PLAYLIST_STARTUP" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="play_playlist_on_power_z2">[% "PLUGIN_MARANTZHTTP_PLAY_PLAYLIST_ON_POWER" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_play_playlist_on_power_z2" id="play_playlist_on_power_z2" value="1" type="checkbox" [% IF prefs.pref_play_playlist_on_power_z2 %] checked [% END %]>
-                    </div>
-                </div>
-
-                <div class="marantz-row" id="playlist_type_row_z2">
-                    <label class="marantz-label" for="playlist_type_z2">[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <select class="stdedit" name="pref_playlist_type_z2" id="playlist_type_z2" onchange="togglePlaylistType('z2', this.value)" style="min-width: 260px;">
-                            <option value="standard" [% IF !prefs.pref_playlist_type_z2 || prefs.pref_playlist_type_z2 == 'standard' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_STANDARD" | string %]</option>
-                            <option value="dynamic" [% IF prefs.pref_playlist_type_z2 == 'dynamic' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DYNAMIC" | string %]</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="marantz-row" id="standard_playlist_row_z2">
-                    <label class="marantz-label" for="playlist_z2">[% "PLUGIN_MARANTZHTTP_PLAYLIST_SELECT" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                        <select class="stdedit" name="pref_playlist_z2" id="playlist_z2" style="width: 320px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                            [% FOREACH pl = available_playlists %]
-                                <option value="[% pl.id %]" [% IF prefs.pref_playlist_z2 == pl.id %]selected[% END %]>[% pl.title %]</option>
-                            [% END %]
-                        </select>
-                        <input type="button" class="stdbtn" onclick="refreshPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                        <span id="playlist_status_badge_z2" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                    </div>
-                </div>
-
-                <div class="marantz-row" id="dynamic_playlist_row_z2" style="display: none;">
-                    <label class="marantz-label" for="dynamic_playlist_z2">[% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_SELECT" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                        <select class="stdedit" name="pref_dynamic_playlist_z2" id="dynamic_playlist_z2" onchange="checkManualDynamicPl('z2', this.value)" style="width: 320px;">
-                            <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                            [% FOREACH dpl = available_dynamic_playlists %]
-                                <option value="[% dpl.id %]" [% IF prefs.pref_dynamic_playlist_z2 == dpl.id || prefs.pref_dynamic_playlist_z2 == dpl.raw_name || prefs.pref_dynamic_playlist_z2 == dpl.clean_id %]selected[% END %]>[% dpl.title %]</option>
-                            [% END %]
-                            <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_DYNAMIC_MANUALLY" | string %]</option>
-                        </select>
-                        <span id="dynamic_playlist_z2_custom_wrap" style="display: none; align-items: center;">
-                            <input type="text" class="stdedit" id="dynamic_playlist_z2_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
-                            <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('z2')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                        </span>
-                        <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                        <span id="dynamic_status_badge_z2" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                    </div>
-                </div>
-
-                <div class="marantz-row">
-                    <label class="marantz-label" for="shuffle_z2">[% "PLUGIN_MARANTZHTTP_SHUFFLE_MODE" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <select class="stdedit" name="pref_shuffle_z2" id="shuffle_z2" style="min-width: 180px;">
-                            <option value="0" [% IF !prefs.pref_shuffle_z2 || prefs.pref_shuffle_z2 == '0' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_OFF" | string %]</option>
-                            <option value="1" [% IF prefs.pref_shuffle_z2 == '1' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_SONGS" | string %]</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="play_only_if_empty_z2">[% "PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_play_only_if_empty_z2" id="play_only_if_empty_z2" value="1" type="checkbox" [% IF prefs.pref_play_only_if_empty_z2 %] checked [% END %]>
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Media-gedrag -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_MEDIA_BEHAVIOR" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="pause_on_off_or_source_z2">[% "PLUGIN_MARANTZHTTP_PAUSE_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_pause_on_off_or_source_z2" id="pause_on_off_or_source_z2" value="1" type="checkbox" [% IF prefs.pref_pause_on_off_or_source_z2 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="resume_on_source_z2">[% "PLUGIN_MARANTZHTTP_RESUME_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_resume_on_source_z2" id="resume_on_source_z2" value="1" type="checkbox" [% IF prefs.pref_resume_on_source_z2 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="power_off_on_idle_z2">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_power_off_on_idle_z2" id="power_off_on_idle_z2" value="1" type="checkbox" [% IF prefs.pref_power_off_on_idle_z2 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label sub" for="idle_timeout_z2">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input type="number" min="1" max="180" class="stdedit" name="pref_idle_timeout_z2" id="idle_timeout_z2" value="[% prefs.pref_idle_timeout_z2 || 10 %]" style="width: 70px;">
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- Subgroup: Volumeinstellingen -->
-            <fieldset class="marantz-subgroup">
-                <legend>[% "PLUGIN_MARANTZHTTP_SECTION_VOLUME_SETTINGS" | string %]</legend>
-                <div class="marantz-row">
-                    <label class="marantz-label" for="set_volume_on_power_z2">[% "PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input name="pref_set_volume_on_power_z2" id="set_volume_on_power_z2" value="1" type="checkbox" [% IF prefs.pref_set_volume_on_power_z2 %] checked [% END %]>
-                    </div>
-                </div>
-                <div class="marantz-row">
-                    <label class="marantz-label sub" for="power_volume_z2">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
-                    <div class="marantz-info-col"></div>
-                    <div class="marantz-control">
-                        <input type="number" min="0" max="98" class="stdedit" name="pref_power_volume_z2" id="power_volume_z2" value="[% prefs.pref_power_volume_z2 || 30 %]" style="width: 70px;">
-                    </div>
-                </div>
-            </fieldset>
-        </fieldset>
+        [% INCLUDE marantz_zone_config
+            rec               = 1
+            r_prefix          = ''
+            z_suffix          = 'z2'
+            ui_prefix         = 'z2'
+            section_key       = 'PLUGIN_MARANTZHTTP_SECTION_ZONE_2'
+            mac_label_key     = 'PLUGIN_MARANTZHTTP_MAC_Z2'
+            mac_desc_key      = 'PLUGIN_MARANTZHTTP_MAC_Z2_DESC'
+            mac_placeholder   = '00:04:20:yy:yy:yy'
+            selected_key      = 'selected_z2'
+            sources_list      = sources_z2
+            is_main_zone      = 0
+            default_power_vol = 30
+        %]
     </div>
 
-    <!-- ====================================================================== -->
-    <!-- TAB 2: RECEIVER 2 (SECONDARY - INDEPENDENT)                             -->
-    <!-- ====================================================================== -->
+    <!-- TAB 2: RECEIVER 2 (SECONDARY - INDEPENDENT) -->
     <div id="tab_panel_r2" class="marantz-tab-panel" style="display: none;">
-        <!-- Receiver 2 Activatie -->
         <fieldset class="marantz-group">
             <legend>[% "PLUGIN_MARANTZHTTP_TAB_RECEIVER_2" | string %] - Activatie</legend>
             <div class="marantz-row">
@@ -1153,489 +949,47 @@
         </fieldset>
 
         <div id="r2_settings_area" style="[% UNLESS prefs.pref_r2_enabled %]opacity: 0.75;[% END %] transition: opacity 0.2s;">
-            <!-- 1. Algemene Netwerkinstellingen (Receiver 2) -->
-            <fieldset class="marantz-group">
-                <legend>[% "PLUGIN_MARANTZHTTP_R2_SECTION_GENERAL" | string %]</legend>
-                
-                <div class="marantz-row">
-                    <label class="marantz-label" for="r2_ip">[% "PLUGIN_MARANTZHTTP_IP" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_R2_IP_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input type="text" class="stdedit" name="pref_r2_ip" id="r2_ip" value="[% prefs.pref_r2_ip %]" placeholder="192.168.1.101" style="width: 200px;">
-                    </div>
-                </div>
+            [% INCLUDE marantz_receiver_general
+                r_prefix       = 'r2_'
+                section_key    = 'PLUGIN_MARANTZHTTP_R2_SECTION_GENERAL'
+                ip_desc_key    = 'PLUGIN_MARANTZHTTP_R2_IP_DESC'
+                port_desc_key  = 'PLUGIN_MARANTZHTTP_R2_PORT_DESC'
+                ip_placeholder = '192.168.1.101'
+            %]
 
-                <div class="marantz-row">
-                    <label class="marantz-label" for="r2_port">[% "PLUGIN_MARANTZHTTP_PORT" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_R2_PORT_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input type="text" class="stdedit" name="pref_r2_port" id="r2_port" value="[% prefs.pref_r2_port || '8080' %]" style="width: 100px;">
-                    </div>
-                </div>
+            [% INCLUDE marantz_zone_config
+                rec               = 2
+                r_prefix          = 'r2_'
+                z_suffix          = 'z1'
+                ui_prefix         = 'r2_z1'
+                section_key       = 'PLUGIN_MARANTZHTTP_R2_SECTION_MAIN_ZONE'
+                mac_label_key     = 'PLUGIN_MARANTZHTTP_MAC_Z1'
+                mac_desc_key      = 'PLUGIN_MARANTZHTTP_R2_MAC_Z1_DESC'
+                mac_placeholder   = '00:04:20:xx:xx:xx'
+                selected_key      = 'selected_r2_z1'
+                sources_list      = sources_r2_z1
+                is_main_zone      = 1
+                sound_modes_list  = sound_modes_r2_z1
+                room_presets_list = room_presets_r2_z1
+                detect_btn_key    = 'PLUGIN_MARANTZHTTP_DETECT_RECEIVER_R2'
+                detect_badge_id   = 'sound_mode_status_badge_r2'
+                default_power_vol = 40
+            %]
 
-                <div class="marantz-row">
-                    <label class="marantz-label" for="r2_sync_volume">[% "PLUGIN_MARANTZHTTP_SYNC_VOLUME" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SYNC_VOLUME_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input name="pref_r2_sync_volume" id="r2_sync_volume" value="1" type="checkbox" [% IF prefs.pref_r2_sync_volume %] checked [% END %]>
-                    </div>
-                </div>
-
-                <div class="marantz-row">
-                    <label class="marantz-label" for="r2_poll_interval">[% "PLUGIN_MARANTZHTTP_POLL_INTERVAL" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_POLL_INTERVAL_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <input type="number" min="1" max="10" class="stdedit" name="pref_r2_poll_interval" id="r2_poll_interval" value="[% prefs.pref_r2_poll_interval || 2 %]" style="width: 100px;">
-                    </div>
-                </div>
-            </fieldset>
-
-            <!-- 2. Hoofdzone (Receiver 2 Zone 1) -->
-            <fieldset class="marantz-group">
-                <legend>[% "PLUGIN_MARANTZHTTP_R2_SECTION_MAIN_ZONE" | string %]</legend>
-
-                <div class="marantz-row">
-                    <label class="marantz-label" for="mac_r2_z1_select">[% "PLUGIN_MARANTZHTTP_MAC_Z1" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_R2_MAC_Z1_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <span id="mac_r2_z1_select_wrap">
-                            <select class="stdedit" name="pref_r2_mac_z1" id="mac_r2_z1_select" onchange="checkManualMac('r2_z1', this.value)" style="min-width: 250px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                                [% FOREACH player = available_players %]
-                                    <option value="[% player.id %]" [% IF player.selected_r2_z1 %]selected[% END %]>[% player.name %]</option>
-                                [% END %]
-                                <option value="__MANUAL__">[% "PLUGIN_MARANTZHTTP_ENTER_MANUALLY" | string %]</option>
-                            </select>
-                        </span>
-                        <span id="mac_r2_z1_manual_wrap" style="display: none; align-items: center;">
-                            <input type="text" class="stdedit" id="mac_r2_z1_input" value="[% prefs.pref_r2_mac_z1 %]" placeholder="00:04:20:xx:xx:xx" style="width: 180px;">
-                            <input type="button" class="stdbtn" onclick="cancelManualMac('r2_z1')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                        </span>
-                    </div>
-                </div>
-
-                <!-- Subgroup: Power & Ingang -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_POWER_INPUT" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_power_on_z1">[% "PLUGIN_MARANTZHTTP_POWER_ON_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_power_on_z1" id="r2_power_on_z1" value="1" type="checkbox" [% IF prefs.pref_r2_power_on_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_source_z1">[% "PLUGIN_MARANTZHTTP_SOURCE_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <select class="stdedit" name="pref_r2_source_z1" id="r2_source_z1" style="min-width: 140px;">
-                                [% FOREACH src = sources_r2_z1 %]
-                                    <option value="[% src.value %]" [% IF prefs.pref_r2_source_z1 == src.value %]selected[% END %]>[% src.name %]</option>
-                                [% END %]
-                            </select>
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Geluidsmodus bij Opstarten (Receiver 2) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_SOUND_MODE" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="set_sound_mode_on_power_r2_z1">[% "PLUGIN_MARANTZHTTP_SET_SOUND_MODE_ON_POWER_Z1" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SET_SOUND_MODE_ON_POWER_Z1_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_set_sound_mode_on_power_z1" id="set_sound_mode_on_power_r2_z1" value="1" type="checkbox" [% IF prefs.pref_r2_set_sound_mode_on_power_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="sound_mode_r2_z1">[% "PLUGIN_MARANTZHTTP_SOUND_MODE_Z1" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SOUND_MODE_Z1_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
-                            <select class="stdedit" name="pref_r2_sound_mode_z1" id="sound_mode_r2_z1" style="min-width: 250px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_SOUND_MODE_KEEP_CURRENT" | string %] --</option>
-                                [% FOREACH sm = sound_modes_r2_z1 %]
-                                    <option value="[% sm.value %]" [% IF prefs.pref_r2_sound_mode_z1 == sm.value %]selected[% END %] title="[% sm.desc %]">[% sm.name %]</option>
-                                [% END %]
-                            </select>
-                            <input type="button" class="stdbtn" onclick="detectReceiverCapabilities(this, 2)" value="[% 'PLUGIN_MARANTZHTTP_DETECT_RECEIVER_R2' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                            <span id="sound_mode_status_badge_r2" style="display: none; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Dirac / Audyssey Preset bij Opstarten (Receiver 2) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_ROOM_PRESET" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="set_room_preset_on_power_r2_z1">[% "PLUGIN_MARANTZHTTP_SET_ROOM_PRESET_ON_POWER_Z1" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_SET_ROOM_PRESET_ON_POWER_Z1_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_set_room_preset_on_power_z1" id="set_room_preset_on_power_r2_z1" value="1" type="checkbox" [% IF prefs.pref_r2_set_room_preset_on_power_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="room_preset_r2_z1">[% "PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
-                            <select class="stdedit" name="pref_r2_room_preset_z1" id="room_preset_r2_z1" onchange="checkManualRoomPreset('r2_z1', this.value)" style="min-width: 250px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_ROOM_PRESET_KEEP_CURRENT" | string %] --</option>
-                                [% FOREACH rp = room_presets_r2_z1 %]
-                                    <option value="[% rp.value %]" [% IF prefs.pref_r2_room_preset_z1 == rp.value %]selected[% END %] title="[% rp.desc %]">[% rp.name %]</option>
-                                [% END %]
-                                <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_ROOM_PRESET_MANUALLY" | string %]</option>
-                            </select>
-                            <span id="room_preset_r2_z1_custom_wrap" style="display: none; align-items: center;">
-                                <input type="text" class="stdedit" id="room_preset_r2_z1_custom" value="[% prefs.pref_r2_room_preset_z1 %]" placeholder="Bijv. SPPR 1 of PSDIRAC 1" style="width: 180px;">
-                                <input type="button" class="stdbtn" onclick="cancelCustomRoomPreset('r2_z1')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                            </span>
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Playlist bij Opstarten (Receiver 2 Zone 1) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_PLAYLIST_STARTUP" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_play_playlist_on_power_z1">[% "PLUGIN_MARANTZHTTP_PLAY_PLAYLIST_ON_POWER" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_play_playlist_on_power_z1" id="r2_play_playlist_on_power_z1" value="1" type="checkbox" [% IF prefs.pref_r2_play_playlist_on_power_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row" id="playlist_type_row_r2_z1">
-                        <label class="marantz-label" for="playlist_type_r2_z1">[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <select class="stdedit" name="pref_r2_playlist_type_z1" id="playlist_type_r2_z1" onchange="togglePlaylistType('r2_z1', this.value)" style="min-width: 260px;">
-                                <option value="standard" [% IF !prefs.pref_r2_playlist_type_z1 || prefs.pref_r2_playlist_type_z1 == 'standard' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_STANDARD" | string %]</option>
-                                <option value="dynamic" [% IF prefs.pref_r2_playlist_type_z1 == 'dynamic' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DYNAMIC" | string %]</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row" id="standard_playlist_row_r2_z1">
-                        <label class="marantz-label" for="playlist_r2_z1">[% "PLUGIN_MARANTZHTTP_PLAYLIST_SELECT" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                            <select class="stdedit" name="pref_r2_playlist_z1" id="playlist_r2_z1" style="width: 320px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                                [% FOREACH pl = available_playlists %]
-                                    <option value="[% pl.id %]" [% IF prefs.pref_r2_playlist_z1 == pl.id %]selected[% END %]>[% pl.title %]</option>
-                                [% END %]
-                            </select>
-                            <input type="button" class="stdbtn" onclick="refreshPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                            <span id="playlist_status_badge_r2_z1" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row" id="dynamic_playlist_row_r2_z1" style="display: none;">
-                        <label class="marantz-label" for="dynamic_playlist_r2_z1">[% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_SELECT" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                            <select class="stdedit" name="pref_r2_dynamic_playlist_z1" id="dynamic_playlist_r2_z1" onchange="checkManualDynamicPl('r2_z1', this.value)" style="width: 320px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                                [% FOREACH dpl = available_dynamic_playlists %]
-                                    <option value="[% dpl.id %]" [% IF prefs.pref_r2_dynamic_playlist_z1 == dpl.id || prefs.pref_r2_dynamic_playlist_z1 == dpl.raw_name || prefs.pref_r2_dynamic_playlist_z1 == dpl.clean_id %]selected[% END %]>[% dpl.title %]</option>
-                                [% END %]
-                                <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_DYNAMIC_MANUALLY" | string %]</option>
-                            </select>
-                            <span id="dynamic_playlist_r2_z1_custom_wrap" style="display: none; align-items: center;">
-                                <input type="text" class="stdedit" id="dynamic_playlist_r2_z1_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
-                                <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('r2_z1')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                            </span>
-                            <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                            <span id="dynamic_status_badge_r2_z1" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_shuffle_z1">[% "PLUGIN_MARANTZHTTP_SHUFFLE_MODE" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <select class="stdedit" name="pref_r2_shuffle_z1" id="r2_shuffle_z1" style="min-width: 180px;">
-                                <option value="0" [% IF !prefs.pref_r2_shuffle_z1 || prefs.pref_r2_shuffle_z1 == '0' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_OFF" | string %]</option>
-                                <option value="1" [% IF prefs.pref_r2_shuffle_z1 == '1' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_SONGS" | string %]</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_play_only_if_empty_z1">[% "PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_play_only_if_empty_z1" id="r2_play_only_if_empty_z1" value="1" type="checkbox" [% IF prefs.pref_r2_play_only_if_empty_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Media-gedrag (Receiver 2 Zone 1) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_MEDIA_BEHAVIOR" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_pause_on_off_or_source_z1">[% "PLUGIN_MARANTZHTTP_PAUSE_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_pause_on_off_or_source_z1" id="r2_pause_on_off_or_source_z1" value="1" type="checkbox" [% IF prefs.pref_r2_pause_on_off_or_source_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_resume_on_source_z1">[% "PLUGIN_MARANTZHTTP_RESUME_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_resume_on_source_z1" id="r2_resume_on_source_z1" value="1" type="checkbox" [% IF prefs.pref_r2_resume_on_source_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_power_off_on_idle_z1">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_power_off_on_idle_z1" id="r2_power_off_on_idle_z1" value="1" type="checkbox" [% IF prefs.pref_r2_power_off_on_idle_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label sub" for="r2_idle_timeout_z1">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input type="number" min="1" max="180" class="stdedit" name="pref_r2_idle_timeout_z1" id="r2_idle_timeout_z1" value="[% prefs.pref_r2_idle_timeout_z1 || 10 %]" style="width: 70px;">
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Volumeinstellingen (Receiver 2 Zone 1) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_VOLUME_SETTINGS" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_set_volume_on_power_z1">[% "PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_set_volume_on_power_z1" id="r2_set_volume_on_power_z1" value="1" type="checkbox" [% IF prefs.pref_r2_set_volume_on_power_z1 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label sub" for="r2_power_volume_z1">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input type="number" min="0" max="98" class="stdedit" name="pref_r2_power_volume_z1" id="r2_power_volume_z1" value="[% prefs.pref_r2_power_volume_z1 || 40 %]" style="width: 70px;">
-                        </div>
-                    </div>
-                </fieldset>
-            </fieldset>
-
-            <!-- 3. Zone 2 (Receiver 2) -->
-            <fieldset class="marantz-group">
-                <legend>[% "PLUGIN_MARANTZHTTP_R2_SECTION_ZONE_2" | string %]</legend>
-
-                <div class="marantz-row">
-                    <label class="marantz-label" for="mac_r2_z2_select">[% "PLUGIN_MARANTZHTTP_MAC_Z2" | string %]</label>
-                    <div class="marantz-info-col">
-                        <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_R2_MAC_Z2_DESC' | string %]">i</span>
-                    </div>
-                    <div class="marantz-control">
-                        <span id="mac_r2_z2_select_wrap">
-                            <select class="stdedit" name="pref_r2_mac_z2" id="mac_r2_z2_select" onchange="checkManualMac('r2_z2', this.value)" style="min-width: 250px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                                [% FOREACH player = available_players %]
-                                    <option value="[% player.id %]" [% IF player.selected_r2_z2 %]selected[% END %]>[% player.name %]</option>
-                                [% END %]
-                                <option value="__MANUAL__">[% "PLUGIN_MARANTZHTTP_ENTER_MANUALLY" | string %]</option>
-                            </select>
-                        </span>
-                        <span id="mac_r2_z2_manual_wrap" style="display: none; align-items: center;">
-                            <input type="text" class="stdedit" id="mac_r2_z2_input" value="[% prefs.pref_r2_mac_z2 %]" placeholder="00:04:20:yy:yy:yy" style="width: 180px;">
-                            <input type="button" class="stdbtn" onclick="cancelManualMac('r2_z2')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                        </span>
-                    </div>
-                </div>
-
-                <!-- Subgroup: Power & Ingang -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_POWER_INPUT" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_power_on_z2">[% "PLUGIN_MARANTZHTTP_POWER_ON_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_power_on_z2" id="r2_power_on_z2" value="1" type="checkbox" [% IF prefs.pref_r2_power_on_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_source_z2">[% "PLUGIN_MARANTZHTTP_SOURCE_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <select class="stdedit" name="pref_r2_source_z2" id="r2_source_z2" style="min-width: 150px;">
-                                [% FOREACH src = sources_r2_z2 %]
-                                    <option value="[% src.value %]" [% IF prefs.pref_r2_source_z2 == src.value %]selected[% END %]>[% src.name %]</option>
-                                [% END %]
-                            </select>
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Playlist bij Opstarten (Receiver 2 Zone 2) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_PLAYLIST_STARTUP" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_play_playlist_on_power_z2">[% "PLUGIN_MARANTZHTTP_PLAY_PLAYLIST_ON_POWER" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_play_playlist_on_power_z2" id="r2_play_playlist_on_power_z2" value="1" type="checkbox" [% IF prefs.pref_r2_play_playlist_on_power_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row" id="playlist_type_row_r2_z2">
-                        <label class="marantz-label" for="playlist_type_r2_z2">[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <select class="stdedit" name="pref_r2_playlist_type_z2" id="playlist_type_r2_z2" onchange="togglePlaylistType('r2_z2', this.value)" style="min-width: 260px;">
-                                <option value="standard" [% IF !prefs.pref_r2_playlist_type_z2 || prefs.pref_r2_playlist_type_z2 == 'standard' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_STANDARD" | string %]</option>
-                                <option value="dynamic" [% IF prefs.pref_r2_playlist_type_z2 == 'dynamic' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_PLAYLIST_TYPE_DYNAMIC" | string %]</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row" id="standard_playlist_row_r2_z2">
-                        <label class="marantz-label" for="playlist_r2_z2">[% "PLUGIN_MARANTZHTTP_PLAYLIST_SELECT" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                            <select class="stdedit" name="pref_r2_playlist_z2" id="playlist_r2_z2" style="width: 320px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                                [% FOREACH pl = available_playlists %]
-                                    <option value="[% pl.id %]" [% IF prefs.pref_r2_playlist_z2 == pl.id %]selected[% END %]>[% pl.title %]</option>
-                                [% END %]
-                            </select>
-                            <input type="button" class="stdbtn" onclick="refreshPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                            <span id="playlist_status_badge_r2_z2" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row" id="dynamic_playlist_row_r2_z2" style="display: none;">
-                        <label class="marantz-label" for="dynamic_playlist_r2_z2">[% "PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_SELECT" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                            <select class="stdedit" name="pref_r2_dynamic_playlist_z2" id="dynamic_playlist_r2_z2" onchange="checkManualDynamicPl('r2_z2', this.value)" style="width: 320px;">
-                                <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
-                                [% FOREACH dpl = available_dynamic_playlists %]
-                                    <option value="[% dpl.id %]" [% IF prefs.pref_r2_dynamic_playlist_z2 == dpl.id || prefs.pref_r2_dynamic_playlist_z2 == dpl.raw_name || prefs.pref_r2_dynamic_playlist_z2 == dpl.clean_id %]selected[% END %]>[% dpl.title %]</option>
-                                [% END %]
-                                <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_DYNAMIC_MANUALLY" | string %]</option>
-                            </select>
-                            <span id="dynamic_playlist_r2_z2_custom_wrap" style="display: none; align-items: center;">
-                                <input type="text" class="stdedit" id="dynamic_playlist_r2_z2_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
-                                <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('r2_z2')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
-                            </span>
-                            <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
-                            <span id="dynamic_status_badge_r2_z2" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
-                        </div>
-                    </div>
-
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_shuffle_z2">[% "PLUGIN_MARANTZHTTP_SHUFFLE_MODE" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <select class="stdedit" name="pref_r2_shuffle_z2" id="r2_shuffle_z2" style="min-width: 180px;">
-                                <option value="0" [% IF !prefs.pref_r2_shuffle_z2 || prefs.pref_r2_shuffle_z2 == '0' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_OFF" | string %]</option>
-                                <option value="1" [% IF prefs.pref_r2_shuffle_z2 == '1' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_SHUFFLE_SONGS" | string %]</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_play_only_if_empty_z2">[% "PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_PLAY_ONLY_IF_EMPTY_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_play_only_if_empty_z2" id="r2_play_only_if_empty_z2" value="1" type="checkbox" [% IF prefs.pref_r2_play_only_if_empty_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Media-gedrag (Receiver 2 Zone 2) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_MEDIA_BEHAVIOR" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_pause_on_off_or_source_z2">[% "PLUGIN_MARANTZHTTP_PAUSE_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_pause_on_off_or_source_z2" id="r2_pause_on_off_or_source_z2" value="1" type="checkbox" [% IF prefs.pref_r2_pause_on_off_or_source_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_resume_on_source_z2">[% "PLUGIN_MARANTZHTTP_RESUME_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_resume_on_source_z2" id="r2_resume_on_source_z2" value="1" type="checkbox" [% IF prefs.pref_r2_resume_on_source_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_power_off_on_idle_z2">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL" | string %]</label>
-                        <div class="marantz-info-col">
-                            <span class="marantz-info-tooltip" title="[% 'PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC' | string %]">i</span>
-                        </div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_power_off_on_idle_z2" id="r2_power_off_on_idle_z2" value="1" type="checkbox" [% IF prefs.pref_r2_power_off_on_idle_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label sub" for="r2_idle_timeout_z2">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input type="number" min="1" max="180" class="stdedit" name="pref_r2_idle_timeout_z2" id="r2_idle_timeout_z2" value="[% prefs.pref_r2_idle_timeout_z2 || 10 %]" style="width: 70px;">
-                        </div>
-                    </div>
-                </fieldset>
-
-                <!-- Subgroup: Volumeinstellingen (Receiver 2 Zone 2) -->
-                <fieldset class="marantz-subgroup">
-                    <legend>[% "PLUGIN_MARANTZHTTP_SECTION_VOLUME_SETTINGS" | string %]</legend>
-                    <div class="marantz-row">
-                        <label class="marantz-label" for="r2_set_volume_on_power_z2">[% "PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input name="pref_r2_set_volume_on_power_z2" id="r2_set_volume_on_power_z2" value="1" type="checkbox" [% IF prefs.pref_r2_set_volume_on_power_z2 %] checked [% END %]>
-                        </div>
-                    </div>
-                    <div class="marantz-row">
-                        <label class="marantz-label sub" for="r2_power_volume_z2">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
-                        <div class="marantz-info-col"></div>
-                        <div class="marantz-control">
-                            <input type="number" min="0" max="98" class="stdedit" name="pref_r2_power_volume_z2" id="r2_power_volume_z2" value="[% prefs.pref_r2_power_volume_z2 || 30 %]" style="width: 70px;">
-                        </div>
-                    </div>
-                </fieldset>
-            </fieldset>
+            [% INCLUDE marantz_zone_config
+                rec               = 2
+                r_prefix          = 'r2_'
+                z_suffix          = 'z2'
+                ui_prefix         = 'r2_z2'
+                section_key       = 'PLUGIN_MARANTZHTTP_R2_SECTION_ZONE_2'
+                mac_label_key     = 'PLUGIN_MARANTZHTTP_MAC_Z2'
+                mac_desc_key      = 'PLUGIN_MARANTZHTTP_R2_MAC_Z2_DESC'
+                mac_placeholder   = '00:04:20:yy:yy:yy'
+                selected_key      = 'selected_r2_z2'
+                sources_list      = sources_r2_z2
+                is_main_zone      = 0
+                default_power_vol = 30
+            %]
         </div>
     </div>
 </div>
