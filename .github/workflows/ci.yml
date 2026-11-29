@@ -1,1 +1,42 @@
+name: CI Checks
 
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'MarantzHTTP/**'
+      - 't/**'
+      - '.github/workflows/**'
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Perl unit tests
+        run: prove -v t/
+
+      - name: Verify Plugin.pm and install.xml versions match
+        run: |
+          python3 - <<'EOF'
+          import re, sys, xml.etree.ElementTree as ET
+
+          with open('MarantzHTTP/Plugin.pm', 'r', encoding='utf-8') as f:
+              m = re.search(r"our\s+\$VERSION\s*=\s*'([^']+)'", f.read())
+          assert m, "Could not find $VERSION in MarantzHTTP/Plugin.pm"
+          plugin_ver = m.group(1)
+
+          tree = ET.parse('MarantzHTTP/install.xml')
+          install_ver = tree.getroot().findtext('version')
+          assert install_ver, "Could not find <version> in MarantzHTTP/install.xml"
+
+          print(f"Plugin.pm={plugin_ver}, install.xml={install_ver}")
+          if plugin_ver != install_ver:
+              print("ERROR: Version mismatch between Plugin.pm and install.xml!", file=sys.stderr)
+              sys.exit(1)
+          EOF
