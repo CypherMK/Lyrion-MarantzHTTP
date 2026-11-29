@@ -166,6 +166,34 @@ package Mock::Song;
 sub new { my ($cls, $url) = @_; bless { url => $url }, $cls; }
 sub url { $_[0]->{url} }
 
+package Mock::Request;
+sub new {
+    my ($cls, %args) = @_;
+    return bless {
+        client => $args{client},
+        cmd    => $args{cmd} || ['pause'],
+        str    => $args{str} || 'pause',
+    }, $cls;
+}
+sub client           { $_[0]->{client} }
+sub getRequestString { $_[0]->{str} }
+sub isCommand {
+    my ($self, $pattern) = @_;
+    return 0 unless $pattern && ref($pattern) eq 'ARRAY';
+    my $c = $self->{cmd} || [];
+    for my $i (0 .. $#$pattern) {
+        my $want = $pattern->[$i];
+        my $got  = $c->[$i];
+        return 0 unless defined $got;
+        if (ref($want) eq 'ARRAY') {
+            return 0 unless grep { $_ eq $got } @$want;
+        } else {
+            return 0 unless $got eq $want;
+        }
+    }
+    return 1;
+}
+
 package Mock::Client;
 sub new {
     my ($cls, %args) = @_;
@@ -175,18 +203,27 @@ sub new {
         vol         => $args{vol} // 30,
         queue       => $args{queue} || [],
         change_time => $args{change_time} || 100,
+        playing     => $args{playing} || 0,
+        paused      => $args{paused}  || 0,
+        stopped     => $args{stopped} // (!$args{playing} && !$args{paused} ? 1 : 0),
         on_execute  => $args{on_execute},
     }, $cls;
 }
 sub id                 { $_[0]->{id} }
 sub macAddress         { $_[0]->{id} }
 sub name               { $_[0]->{name} }
+sub isPlaying          { $_[0]->{playing} ? 1 : 0 }
+sub isPaused           { $_[0]->{paused}  ? 1 : 0 }
+sub isStopped          { $_[0]->{stopped} ? 1 : 0 }
 sub volume             { my ($self, $v) = @_; $self->{vol} = $v if defined $v; return $self->{vol}; }
 sub playlistLength     { scalar(@{ $_[0]->{queue} }) }
 sub playlistChangeTime { $_[0]->{change_time} }
 sub song_at            { my ($self, $idx) = @_; return $self->{queue}[$idx || 0]; }
 sub execute {
     my ($self, $cmd) = @_;
+    if ($cmd && ref($cmd) eq 'ARRAY' && $cmd->[0] && $cmd->[0] eq 'mixer' && ($cmd->[1] || '') eq 'volume' && defined $cmd->[2]) {
+        $self->{vol} = $cmd->[2];
+    }
     if ($self->{on_execute}) {
         return $self->{on_execute}->($self, $cmd);
     }
@@ -339,6 +376,47 @@ is(Plugins::MarantzHTTP::Plugin::_isSourceMatch('Z2NET', 'NET'), 1, 'Source matc
 is(Plugins::MarantzHTTP::Plugin::_isSourceMatch('SISAT/CBL', 'TV'), 0, 'Source match rejects SISAT/CBL vs TV');
 is(Plugins::MarantzHTTP::Plugin::_encodeDirectCmdParam('MSPURE DIRECT'), 'MSPURE%20DIRECT', 'Command URL encodes space properly');
 is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam treats NONE as empty');
+
+# --------------------------------------------------------------------------
+# 9. v2.2.3 Bugfixes: r2_enabled fallback, pause clears playing flag, vol clamp
+# --------------------------------------------------------------------------
+{
+    my $solo = Mock::Client->new(id => 'aa:bb:cc:dd:ee:77', name => 'Solo');
+    @MOCK_CLIENTS           = ($solo);
+    $MOCK_PREFS{ip}         = '192.168.1.100';
+    $MOCK_PREFS{mac_z1}     = '';
+    $MOCK_PREFS{mac_z2}     = '';
+    $MOCK_PREFS{r2_enabled} = 0;
+    $MOCK_PREFS{r2_mac_z1}  = 'aa:bb:cc:dd:ee:77';
+
+    my ($rec, $zone) = Plugins::MarantzHTTP::Plugin::getClientBinding($solo);
+    is($rec,  1,    'getClientBinding ignores stale r2_mac_z1 when r2_enabled=0 (rec=1)');
+    is($zone, 'MV', 'getClientBinding ignores stale r2_mac_z1 when r2_enabled=0 (zone=MV)');
+
+    $MOCK_PREFS{r2_enabled} = 1;
+    ($rec, $zone) = Plugins::MarantzHTTP::Plugin::getClientBinding($solo);
+    is($rec,  2,    'getClientBinding binds Receiver 2 when r2_enabled=1 (rec=2)');
+    is($zone, 'MV', 'getClientBinding binds Receiver 2 when r2_enabled=1 (zone=MV)');
+
+    # Reset for pause / idle-standby test
+    $MOCK_PREFS{r2_enabled} = 0;
+    $MOCK_PREFS{mac_z1}     = 'aa:bb:cc:dd:ee:77';
+    $MOCK_PREFS{r2_mac_z1}  = '';
+    $MOCK_PREFS{sync_volume} = 1;
+
+    $solo->{playing} = 0;
+    $solo->{paused}  = 1;
+    $solo->{stopped} = 0;
+
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $solo, { power => 'ON', volume => 100 }, 'http');
+    is($solo->volume, 98, '_applyMarantzZoneState clamps AVR volume > 98 down to 98');
+
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $solo, { power => 'STANDBY', volume => 40 }, 'http');
+    # Simulate stale playing flag before pause callback
+    my $req = Mock::Request->new(client => $solo, cmd => ['pause'], str => 'pause');
+    Plugins::MarantzHTTP::Plugin::playbackCallback($req);
+    is(Plugins::MarantzHTTP::Plugin::_isReceiverIdleStandby(1), 1, 'Paused player with AVR in STANDBY allows standby polling cadence');
+}
 
 print "1..$test_num\n";
 exit($failures ? 1 : 0);

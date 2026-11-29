@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.2.2';
+our $VERSION = '2.2.3';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -622,8 +622,9 @@ sub getClientBinding {
     my $mac_r1_z1 = _normalizeMac($prefs->get('mac_z1'));
     my $mac_r1_z2 = _normalizeMac($prefs->get('mac_z2'));
     if (!$mac_r1_z1 && (!$mac_r1_z2 || $mac ne $mac_r1_z2)) {
-        my $r2_z1 = _normalizeMac($prefs->get('r2_mac_z1'));
-        my $r2_z2 = _normalizeMac($prefs->get('r2_mac_z2'));
+        my $r2_on = $prefs->get('r2_enabled') ? 1 : 0;
+        my $r2_z1 = $r2_on ? _normalizeMac($prefs->get('r2_mac_z1')) : '';
+        my $r2_z2 = $r2_on ? _normalizeMac($prefs->get('r2_mac_z2')) : '';
         if ((!$r2_z1 || $mac ne $r2_z1) && (!$r2_z2 || $mac ne $r2_z2)) {
             my @all_clients = eval { Slim::Player::Client::clients() };
             return (1, 'MV') if scalar(@all_clients) <= 1;
@@ -817,6 +818,7 @@ sub playbackCallback {
             _debugLog("[STATUS] Receiver $rec Zone $zone player is STOPPED.");
             _scheduleIdlePowerOff($rec, $zone, $client, "Playback Stopped");
         } elsif ($client->isPaused()) {
+            $zone_is_playing{$state_key} = 0;
             my $configured_source = _getZonePref($rec, $zone, 'source');
             my $is_on_lyrion = ($receiver_power_state{$state_key} && $receiver_power_state{$state_key} eq 'ON' &&
                                 $receiver_source_state{$state_key} && _isSourceMatch($configured_source, $receiver_source_state{$state_key}));
@@ -2316,8 +2318,8 @@ sub _applyMarantzZoneState {
     # 1. Volume Sync: Marantz -> Lyrion
     if (_getReceiverPref($rec, 'sync_volume') && defined $state->{volume}) {
         my $vol = int($state->{volume});
-        $vol = 0   if $vol < 0;
-        $vol = 100 if $vol > 100;
+        $vol = 0  if $vol < 0;
+        $vol = 98 if $vol > 98;
 
         my $current_vol = int($client->volume() || 0);
         if (abs($vol - $current_vol) >= 1) {

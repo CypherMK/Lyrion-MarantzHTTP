@@ -874,6 +874,7 @@
                         defaultOpt.text = '-- [% "PLUGIN_MARANTZHTTP_SOUND_MODE_KEEP_CURRENT" | string %] --';
                         smSelect.appendChild(defaultOpt);
 
+                        var foundDetected = false;
                         for (var i = 0; i < data.sound_modes.length; i++) {
                             var item = data.sound_modes[i];
                             var opt = document.createElement('option');
@@ -881,12 +882,18 @@
                             opt.text = item.name || item.value;
                             if (item.value === curVal || (curVal && item.value.toLowerCase() === curVal.toLowerCase())) {
                                 opt.selected = true;
+                                foundDetected = true;
                             }
                             smSelect.appendChild(opt);
                         }
+                        if (curVal && !foundDetected) {
+                            var extraOpt = document.createElement('option');
+                            extraOpt.value = curVal;
+                            extraOpt.text = curVal + ' (Gedetecteerd)';
+                            extraOpt.selected = true;
+                            smSelect.appendChild(extraOpt);
+                        }
                     }
-                    var chk = document.getElementById('set_sound_mode_on_power_' + uiSuffix);
-                    if (chk && !chk.checked) chk.checked = true;
                 } else if (badge) {
                     badge.style.display = 'inline-block';
                     badge.style.color = '#dc2626';

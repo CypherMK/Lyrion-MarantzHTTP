@@ -713,61 +713,104 @@ sub beforeRender {
     $params->{available_players} = \@players;
 }
 
+sub _sanitizeSubmittedParams {
+    my $params = shift;
+    return unless $params && ref($params) eq 'HASH';
+
+    for my $rec (@RECEIVERS) {
+        my $rp = _recPrefix($rec);
+        my ($ip_key, $port_key) = ("pref_${rp}ip", "pref_${rp}port");
+        $params->{$ip_key}   = _sanitizeIp($params->{$ip_key})     if defined $params->{$ip_key};
+        $params->{$port_key} = _sanitizePort($params->{$port_key}) if defined $params->{$port_key};
+
+        my $poll_key = "pref_${rp}poll_interval";
+        if (defined $params->{$poll_key}) {
+            $params->{$poll_key} =~ s/^\s+|\s+$//g;
+            $params->{$poll_key} =~ s/[^0-9]//g;
+            if ($params->{$poll_key} eq '') {
+                $params->{$poll_key} = '2';
+            } else {
+                my $pval = int($params->{$poll_key});
+                $pval = 1  if $pval < 1;
+                $pval = 10 if $pval > 10;
+                $params->{$poll_key} = "$pval";
+            }
+        }
+
+        my $standby_key = "pref_${rp}standby_poll_interval";
+        if (defined $params->{$standby_key}) {
+            $params->{$standby_key} =~ s/^\s+|\s+$//g;
+            $params->{$standby_key} =~ s/[^0-9]//g;
+            if ($params->{$standby_key} eq '') {
+                $params->{$standby_key} = '15';
+            } else {
+                my $val = int($params->{$standby_key});
+                if ($val > 0) {
+                    $val = 5  if $val < 5;
+                    $val = 60 if $val > 60;
+                }
+                $params->{$standby_key} = "$val";
+            }
+        }
+
+        my $tport_key = "pref_${rp}telnet_port";
+        if (defined $params->{$tport_key}) {
+            $params->{$tport_key} =~ s/^\s+|\s+$//g;
+            $params->{$tport_key} =~ s/[^0-9]//g;
+            if ($params->{$tport_key} eq '') {
+                $params->{$tport_key} = '23';
+            } else {
+                my $tport = int($params->{$tport_key});
+                $tport = 23 if $tport < 1 || $tport > 65535;
+                $params->{$tport_key} = "$tport";
+            }
+        }
+
+        for my $z (@ZONE_KEYS) {
+            my $mac_key = "pref_${rp}mac_${z}";
+            if (defined $params->{$mac_key}) {
+                $params->{$mac_key} =~ s/^\s+|\s+$//g;
+                $params->{$mac_key} = '' if $params->{$mac_key} eq '__MANUAL__';
+            }
+
+            for my $custom_prop (qw(room_preset dynamic_playlist)) {
+                next if $custom_prop eq 'room_preset' && $z ne 'z1';
+                my $ckey = "pref_${rp}${custom_prop}_${z}";
+                if (defined $params->{$ckey}) {
+                    $params->{$ckey} =~ s/^\s+|\s+$//g;
+                    $params->{$ckey} = '' if $params->{$ckey} eq '__CUSTOM__';
+                }
+            }
+
+            my $pvol_key = "pref_${rp}power_volume_${z}";
+            if (defined $params->{$pvol_key}) {
+                $params->{$pvol_key} =~ s/^\s+|\s+$//g;
+                $params->{$pvol_key} =~ s/[^0-9]//g;
+                if ($params->{$pvol_key} eq '') {
+                    $params->{$pvol_key} = ($z eq 'z2') ? '30' : '40';
+                } else {
+                    my $v = int($params->{$pvol_key});
+                    $v = 98 if $v > 98;
+                    $params->{$pvol_key} = "$v";
+                }
+            }
+
+            my $timeout_key = "pref_${rp}idle_timeout_${z}";
+            if (defined $params->{$timeout_key}) {
+                $params->{$timeout_key} =~ s/^\s+|\s+$//g;
+                $params->{$timeout_key} =~ s/[^0-9]//g;
+                $params->{$timeout_key} = '10' if $params->{$timeout_key} eq '';
+            }
+        }
+    }
+}
+
 # Input sanitization before saving settings
 sub handler {
     my ($class, $client, $params, $callback, @args) = @_;
 
     if ($params->{'saveSettings'}) {
-        for my $rec (@RECEIVERS) {
-            my $rp = _recPrefix($rec);
-            my ($ip_key, $port_key) = ("pref_${rp}ip", "pref_${rp}port");
-            $params->{$ip_key}   = _sanitizeIp($params->{$ip_key})     if defined $params->{$ip_key};
-            $params->{$port_key} = _sanitizePort($params->{$port_key}) if defined $params->{$port_key};
-
-            my $standby_key = "pref_${rp}standby_poll_interval";
-            if (defined $params->{$standby_key}) {
-                $params->{$standby_key} =~ s/^\s+|\s+$//g;
-                $params->{$standby_key} =~ s/[^0-9]//g;
-                if ($params->{$standby_key} eq '') {
-                    $params->{$standby_key} = '15';
-                } else {
-                    my $val = int($params->{$standby_key});
-                    if ($val > 0) {
-                        $val = 5  if $val < 5;
-                        $val = 60 if $val > 60;
-                    }
-                    $params->{$standby_key} = "$val";
-                }
-            }
-
-            my $tport_key = "pref_${rp}telnet_port";
-            if (defined $params->{$tport_key}) {
-                $params->{$tport_key} =~ s/^\s+|\s+$//g;
-                $params->{$tport_key} =~ s/[^0-9]//g;
-                if ($params->{$tport_key} eq '') {
-                    $params->{$tport_key} = '23';
-                } else {
-                    my $tport = int($params->{$tport_key});
-                    $tport = 23 if $tport < 1 || $tport > 65535;
-                    $params->{$tport_key} = "$tport";
-                }
-            }
-
-            for my $z (@ZONE_KEYS) {
-                my $mac_key = "pref_${rp}mac_${z}";
-                if (defined $params->{$mac_key}) {
-                    $params->{$mac_key} =~ s/^\s+|\s+$//g;
-                    $params->{$mac_key} = '' if $params->{$mac_key} eq '__MANUAL__';
-                }
-
-                my $timeout_key = "pref_${rp}idle_timeout_${z}";
-                if (defined $params->{$timeout_key}) {
-                    $params->{$timeout_key} =~ s/^\s+|\s+$//g;
-                    $params->{$timeout_key} =~ s/[^0-9]//g;
-                    $params->{$timeout_key} = '10' if $params->{$timeout_key} eq '';
-                }
-            }
-        }
+        _sanitizeSubmittedParams($params);
     }
 
     my $res = $class->SUPER::handler($client, $params, $callback, @args);
