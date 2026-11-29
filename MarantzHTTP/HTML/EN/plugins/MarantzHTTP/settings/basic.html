@@ -206,7 +206,7 @@
                 <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_POLL_INTERVAL_DESC' | string %]">i</span>
             </div>
             <div class="marantz-control">
-                <input type="number" min="1" max="10" class="stdedit" name="[% p_poll %]" id="[% r_prefix %]poll_interval" value="[% prefs.$p_poll || 2 %]" style="width: 100px;">
+                <input type="number" min="1" max="10" class="stdedit" name="[% p_poll %]" id="[% r_prefix %]poll_interval" value="[% IF prefs.$p_poll.defined && prefs.$p_poll.length %][% prefs.$p_poll %][% ELSE %]2[% END %]" style="width: 100px;">
             </div>
         </div>
 
@@ -216,7 +216,7 @@
                 <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_STANDBY_POLL_INTERVAL_DESC' | string %]">i</span>
             </div>
             <div class="marantz-control">
-                <input type="number" min="0" max="60" class="stdedit" name="[% p_standby_poll %]" id="[% r_prefix %]standby_poll_interval" value="[% IF prefs.$p_standby_poll == '0' %]0[% ELSE %][% prefs.$p_standby_poll || 15 %][% END %]" style="width: 100px;">
+                <input type="number" min="0" max="60" class="stdedit" name="[% p_standby_poll %]" id="[% r_prefix %]standby_poll_interval" value="[% IF prefs.$p_standby_poll.defined && prefs.$p_standby_poll.length %][% prefs.$p_standby_poll %][% ELSE %]15[% END %]" style="width: 100px;">
             </div>
         </div>
 
@@ -236,7 +236,7 @@
                 <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_TELNET_PORT_DESC' | string %]">i</span>
             </div>
             <div class="marantz-control">
-                <input type="number" min="1" max="65535" class="stdedit" name="[% p_telnet_port %]" id="[% r_prefix %]telnet_port" value="[% prefs.$p_telnet_port || 23 %]" style="width: 100px;">
+                <input type="number" min="1" max="65535" class="stdedit" name="[% p_telnet_port %]" id="[% r_prefix %]telnet_port" value="[% IF prefs.$p_telnet_port.defined && prefs.$p_telnet_port.length %][% prefs.$p_telnet_port %][% ELSE %]23[% END %]" style="width: 100px;">
             </div>
         </div>
     </fieldset>
@@ -273,7 +273,7 @@
             </div>
             <div class="marantz-control">
                 <span id="mac_[% ui_prefix %]_select_wrap">
-                    <select class="stdedit" name="[% p_mac %]" id="mac_[% ui_prefix %]_select" onchange="checkManualMac('[% ui_prefix %]', this.value)" style="min-width: 250px;">
+                    <select class="stdedit" name="[% p_mac %]" id="mac_[% ui_prefix %]_select" onchange="checkManualMac('[% ui_prefix %]', this.value, '[% p_mac %]')" style="min-width: 250px;">
                         <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
                         [% FOREACH player = available_players %]
                             <option value="[% player.id %]" [% IF player.$selected_key %]selected[% END %]>[% player.name %]</option>
@@ -283,7 +283,7 @@
                 </span>
                 <span id="mac_[% ui_prefix %]_manual_wrap" style="display: none; align-items: center;">
                     <input type="text" class="stdedit" id="mac_[% ui_prefix %]_input" value="[% prefs.$p_mac %]" placeholder="[% mac_placeholder %]" style="width: 180px;">
-                    <input type="button" class="stdbtn" onclick="cancelManualMac('[% ui_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
+                    <input type="button" class="stdbtn" onclick="cancelManualMac('[% ui_prefix %]', '[% p_mac %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
                 </span>
             </div>
         </div>
@@ -360,7 +360,7 @@
                     <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_ROOM_PRESET_Z1_DESC' | string %]">i</span>
                 </div>
                 <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
-                    <select class="stdedit" name="[% p_rp %]" id="room_preset_[% ui_prefix %]" onchange="checkManualRoomPreset('[% ui_prefix %]', this.value)" style="min-width: 250px;">
+                    <select class="stdedit" name="[% p_rp %]" id="room_preset_[% ui_prefix %]" onchange="checkManualRoomPreset('[% ui_prefix %]', this.value, '[% p_rp %]')" style="min-width: 250px;">
                         <option value="">-- [% "PLUGIN_MARANTZHTTP_ROOM_PRESET_KEEP_CURRENT" | string %] --</option>
                         [% FOREACH rp = room_presets_list %]
                             <option value="[% rp.value %]" [% IF prefs.$p_rp == rp.value %]selected[% END %] title="[% rp.desc %]">[% rp.name %]</option>
@@ -369,7 +369,7 @@
                     </select>
                     <span id="room_preset_[% ui_prefix %]_custom_wrap" style="display: none; align-items: center;">
                         <input type="text" class="stdedit" id="room_preset_[% ui_prefix %]_custom" value="[% prefs.$p_rp %]" placeholder="Bijv. SPPR 1 of PSDIRAC 1" style="width: 180px;">
-                        <input type="button" class="stdbtn" onclick="cancelCustomRoomPreset('[% ui_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
+                        <input type="button" class="stdbtn" onclick="cancelCustomRoomPreset('[% ui_prefix %]', '[% p_rp %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
                     </span>
                 </div>
             </div>
@@ -423,7 +423,7 @@
                     <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PLAYLIST_DESC' | string %]">i</span>
                 </div>
                 <div class="marantz-control" style="flex-wrap: nowrap; gap: 6px; align-items: center;">
-                    <select class="stdedit" name="[% p_dpl %]" id="dynamic_playlist_[% ui_prefix %]" onchange="checkManualDynamicPl('[% ui_prefix %]', this.value)" style="width: 320px;">
+                    <select class="stdedit" name="[% p_dpl %]" id="dynamic_playlist_[% ui_prefix %]" onchange="checkManualDynamicPl('[% ui_prefix %]', this.value, '[% p_dpl %]')" style="width: 320px;">
                         <option value="">-- [% "PLUGIN_MARANTZHTTP_NONE" | string %] --</option>
                         [% FOREACH dpl = available_dynamic_playlists %]
                             <option value="[% dpl.id %]" [% IF prefs.$p_dpl == dpl.id || prefs.$p_dpl == dpl.raw_name || prefs.$p_dpl == dpl.clean_id %]selected[% END %]>[% dpl.title %]</option>
@@ -432,7 +432,7 @@
                     </select>
                     <span id="dynamic_playlist_[% ui_prefix %]_custom_wrap" style="display: none; align-items: center;">
                         <input type="text" class="stdedit" id="dynamic_playlist_[% ui_prefix %]_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
-                        <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('[% ui_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
+                        <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('[% ui_prefix %]', '[% p_dpl %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
                     </span>
                     <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
                     <span id="dynamic_status_badge_[% ui_prefix %]" style="display: none; color: #15803d; font-size: 11px; font-weight: bold; margin-left: 6px;"></span>
@@ -490,7 +490,7 @@
                 <label class="marantz-label sub" for="[% r_prefix %]idle_timeout_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL" | string %]</label>
                 <div class="marantz-info-col"></div>
                 <div class="marantz-control">
-                    <input type="number" min="1" max="180" class="stdedit" name="[% p_idle_min %]" id="[% r_prefix %]idle_timeout_[% z_suffix %]" value="[% prefs.$p_idle_min || 10 %]" style="width: 70px;">
+                    <input type="number" min="0" max="180" class="stdedit" name="[% p_idle_min %]" id="[% r_prefix %]idle_timeout_[% z_suffix %]" value="[% IF prefs.$p_idle_min.defined && prefs.$p_idle_min.length %][% prefs.$p_idle_min %][% ELSE %]10[% END %]" style="width: 70px;">
                 </div>
             </div>
         </fieldset>
@@ -509,7 +509,7 @@
                 <label class="marantz-label sub" for="[% r_prefix %]power_volume_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
                 <div class="marantz-info-col"></div>
                 <div class="marantz-control">
-                    <input type="number" min="0" max="98" class="stdedit" name="[% p_vol %]" id="[% r_prefix %]power_volume_[% z_suffix %]" value="[% prefs.$p_vol || default_power_vol %]" style="width: 70px;">
+                    <input type="number" min="0" max="98" class="stdedit" name="[% p_vol %]" id="[% r_prefix %]power_volume_[% z_suffix %]" value="[% IF prefs.$p_vol.defined && prefs.$p_vol.length %][% prefs.$p_vol %][% ELSE %][% default_power_vol %][% END %]" style="width: 70px;">
                 </div>
             </div>
         </fieldset>
@@ -544,20 +544,30 @@
         try { localStorage.setItem('marantz_active_tab', isR2 ? 'r2' : 'r1'); } catch(e) {}
     }
 
-    function checkManualMac(prefix, val) {
+    function _resolveZonePrefName(baseProp, uiPrefix, explicitPrefName) {
+        if (explicitPrefName) return explicitPrefName;
+        if (uiPrefix && uiPrefix.indexOf('r2_') === 0) {
+            return 'pref_r2_' + baseProp + '_' + uiPrefix.slice(3);
+        }
+        return 'pref_' + baseProp + '_' + uiPrefix;
+    }
+
+    function checkManualMac(prefix, val, prefName) {
         if (val === '__MANUAL__') {
+            var resolvedPref = _resolveZonePrefName('mac', prefix, prefName);
             document.getElementById('mac_' + prefix + '_select_wrap').style.display = 'none';
             document.getElementById('mac_' + prefix + '_manual_wrap').style.display = 'inline-flex';
-            document.getElementById('mac_' + prefix + '_input').name = 'pref_mac_' + prefix;
+            document.getElementById('mac_' + prefix + '_input').name = resolvedPref;
             document.getElementById('mac_' + prefix + '_select').name = '';
             document.getElementById('mac_' + prefix + '_input').focus();
         }
     }
 
-    function cancelManualMac(prefix) {
+    function cancelManualMac(prefix, prefName) {
+        var resolvedPref = _resolveZonePrefName('mac', prefix, prefName);
         document.getElementById('mac_' + prefix + '_manual_wrap').style.display = 'none';
         document.getElementById('mac_' + prefix + '_select_wrap').style.display = 'inline-flex';
-        document.getElementById('mac_' + prefix + '_select').name = 'pref_mac_' + prefix;
+        document.getElementById('mac_' + prefix + '_select').name = resolvedPref;
         document.getElementById('mac_' + prefix + '_input').name = '';
         document.getElementById('mac_' + prefix + '_select').value = '';
     }
@@ -583,14 +593,16 @@
         }
     }
 
-    function checkManualRoomPreset(prefix, val) {
+    function checkManualRoomPreset(prefix, val, prefName) {
         if (val === '__CUSTOM__') {
-            _toggleCustomSelect('room_preset_' + prefix, 'room_preset_' + prefix + '_custom_wrap', 'room_preset_' + prefix + '_custom', 'pref_room_preset_' + prefix, true);
+            var resolvedPref = _resolveZonePrefName('room_preset', prefix, prefName);
+            _toggleCustomSelect('room_preset_' + prefix, 'room_preset_' + prefix + '_custom_wrap', 'room_preset_' + prefix + '_custom', resolvedPref, true);
         }
     }
 
-    function cancelCustomRoomPreset(prefix) {
-        _toggleCustomSelect('room_preset_' + prefix, 'room_preset_' + prefix + '_custom_wrap', 'room_preset_' + prefix + '_custom', 'pref_room_preset_' + prefix, false);
+    function cancelCustomRoomPreset(prefix, prefName) {
+        var resolvedPref = _resolveZonePrefName('room_preset', prefix, prefName);
+        _toggleCustomSelect('room_preset_' + prefix, 'room_preset_' + prefix + '_custom_wrap', 'room_preset_' + prefix + '_custom', resolvedPref, false);
     }
 
     function togglePlaylistType(prefix, val) {
@@ -602,14 +614,16 @@
         dplRow.style.display = (val === 'dynamic') ? 'flex' : 'none';
     }
 
-    function checkManualDynamicPl(prefix, val) {
+    function checkManualDynamicPl(prefix, val, prefName) {
         if (val === '__CUSTOM__') {
-            _toggleCustomSelect('dynamic_playlist_' + prefix, 'dynamic_playlist_' + prefix + '_custom_wrap', 'dynamic_playlist_' + prefix + '_custom', 'pref_dynamic_playlist_' + prefix, true);
+            var resolvedPref = _resolveZonePrefName('dynamic_playlist', prefix, prefName);
+            _toggleCustomSelect('dynamic_playlist_' + prefix, 'dynamic_playlist_' + prefix + '_custom_wrap', 'dynamic_playlist_' + prefix + '_custom', resolvedPref, true);
         }
     }
 
-    function cancelCustomDynamicPl(prefix) {
-        _toggleCustomSelect('dynamic_playlist_' + prefix, 'dynamic_playlist_' + prefix + '_custom_wrap', 'dynamic_playlist_' + prefix + '_custom', 'pref_dynamic_playlist_' + prefix, false);
+    function cancelCustomDynamicPl(prefix, prefName) {
+        var resolvedPref = _resolveZonePrefName('dynamic_playlist', prefix, prefName);
+        _toggleCustomSelect('dynamic_playlist_' + prefix, 'dynamic_playlist_' + prefix + '_custom_wrap', 'dynamic_playlist_' + prefix + '_custom', resolvedPref, false);
     }
 
     function _showZoneStatusBadges(badgeIds, count, foundText, emptyText) {

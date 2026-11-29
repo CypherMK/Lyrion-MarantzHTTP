@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.2.0';
+our $VERSION = '2.2.1';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -140,6 +140,7 @@ my %internal_auto_pause;      # 1 while executing fail-safe auto-pause
 my %zone_pending_timers;      # Active timer handles per zone to allow cancellation
 my %last_poweron_time;        # epoch timestamp of last power-on trigger
 my %last_playlist_start_time; # epoch timestamp of last playlist autoplay
+my %last_startup_dispatch_time; # hires timestamp of last startup command sequence
 my %mismatch_counter;         # consecutive mismatch poll count
 my %match_counter;            # consecutive match poll count
 my %zone_idle_timers;         # Active timer callbacks for idle/pause auto power-off
@@ -270,12 +271,28 @@ sub _formatRoomPresetCmd {
     return _cleanCmdParam(shift);
 }
 
+sub _encodeDirectCmdParam {
+    my $cmd = _cleanCmdParam(shift);
+    return '' if $cmd eq '';
+    $cmd =~ s/([^A-Za-z0-9\-_.~\/:])/sprintf("%%%02X", ord($1))/ge;
+    return $cmd;
+}
+
+sub _buildDirectCommandUrl {
+    my ($ip, $port, $cmd) = @_;
+    return '' unless $ip && $cmd;
+    my $encoded = _encodeDirectCmdParam($cmd);
+    return '' unless $encoded ne '';
+    return "http://$ip:$port/goform/formiPhoneAppDirect.xml?$encoded";
+}
+
 sub _sendCommand {
     my ($ip, $port, $cmd, $label) = @_;
     return unless $ip && $cmd;
     my $cleaned = _cleanCmdParam($cmd);
     return unless $cleaned ne '';
-    my $url = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$cleaned";
+    my $url = _buildDirectCommandUrl($ip, $port, $cleaned);
+    return unless $url;
     _infoLog("[ACTION OUT] Dispatching $label command: $cleaned -> $url") if $label;
     _sendHttpRequest($url);
 }
@@ -539,7 +556,7 @@ sub _executeIdlePowerOff {
     }
 
     my $power_off_cmd = ($zone eq 'Z2') ? 'Z2OFF' : 'ZMOFF';
-    my $url_power_off = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$power_off_cmd";
+    my $url_power_off = _buildDirectCommandUrl($ip, $port, $power_off_cmd);
 
     _infoLog(sprintf("[AUTO-STANDBY TRIGGER] Inactivity timeout (%d min) reached for '%s'. Powering OFF Receiver %d Zone %s (Command: %s). Other Zone (%s) state: %s (playing=%d).",
         $timeout_min, $client_name, $rec, $zone, $power_off_cmd, $other_zone, $other_zone_power, $other_zone_playing));
@@ -849,34 +866,38 @@ sub _sendPowerSourceAndVolume {
 
     _cancelZoneTimers($state_key);
     $zone_pending_timers{$state_key} = [];
+    $last_startup_dispatch_time{$state_key} = $now;
+
+    my $max_audio_setup_delay = $is_already_on ? 0.0 : 1.2;
 
     # 1. Power ON command
     if (my $cleaned_power = _cleanCmdParam($power_cmd)) {
-        my $url_power = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$cleaned_power";
+        my $url_power = _buildDirectCommandUrl($ip, $port, $cleaned_power);
         _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-ON command: $cleaned_power -> $url_power");
-        _sendHttpRequest($url_power);
+        _sendHttpRequest($url_power) if $url_power;
     }
 
     # 2. Source Switch command: ALWAYS send!
     if (my $cleaned_source = _cleanCmdParam($source_cmd)) {
-        my $url_source = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$cleaned_source";
-        if ($is_already_on) {
+        my $url_source = _buildDirectCommandUrl($ip, $port, $cleaned_source);
+        if ($url_source && $is_already_on) {
             _debugLog("[ACTION OUT] Receiver $rec already ON. Dispatching Source Switch immediately: $cleaned_source -> $url_source");
             _sendHttpRequest($url_source);
             _scheduleZoneTimer($state_key, $now + 0.8, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch: $cleaned_source -> $url_source");
                 _sendHttpRequest($url_source);
             });
-        } else {
-            _debugLog("[ACTION OUT] Receiver $rec waking from standby. Scheduling Source Switch: $cleaned_source (+1.2s and +3.0s retry)");
+        } elsif ($url_source) {
+            _debugLog("[ACTION OUT] Receiver $rec waking from standby. Scheduling Source Switch: $cleaned_source (+1.2s and +3.2s retry)");
             _scheduleZoneTimer($state_key, $now + 1.2, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Dispatching Source Switch command: $cleaned_source -> $url_source");
                 _sendHttpRequest($url_source);
             });
-            _scheduleZoneTimer($state_key, $now + 3.0, sub {
+            _scheduleZoneTimer($state_key, $now + 3.2, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch after power-up: $cleaned_source -> $url_source");
                 _sendHttpRequest($url_source);
             });
+            $max_audio_setup_delay = 1.2 if $max_audio_setup_delay < 1.2;
         }
     }
 
@@ -884,11 +905,12 @@ sub _sendPowerSourceAndVolume {
     if ($zone eq 'MV' && !$is_already_on) {
         my $sound_mode_cmd = _formatSoundModeCmd(_getZonePref($rec, $zone, 'sound_mode'));
         if (_getZonePref($rec, $zone, 'set_sound_mode_on_power') && $sound_mode_cmd) {
-            _debugLog("[ACTION OUT] Receiver $rec: Scheduling initial power-on Sound Mode command: $sound_mode_cmd (+1600ms delay)");
-            _scheduleZoneTimer($state_key, $now + 1.6, sub {
+            _debugLog("[ACTION OUT] Receiver $rec: Scheduling initial power-on Sound Mode command: $sound_mode_cmd (+1500ms delay)");
+            _scheduleZoneTimer($state_key, $now + 1.5, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Executing delayed Sound Mode command on power-on: $sound_mode_cmd");
                 _sendSoundModeCommand($ip, $port, $sound_mode_cmd, $zone);
             });
+            $max_audio_setup_delay = 1.5 if $max_audio_setup_delay < 1.5;
         }
 
         my $room_preset_cmd = _formatRoomPresetCmd(_getZonePref($rec, $zone, 'room_preset'));
@@ -898,6 +920,7 @@ sub _sendPowerSourceAndVolume {
                 _debugLog("[ACTION OUT] Receiver $rec: Executing delayed Dirac/Audyssey Preset command on power-on: $room_preset_cmd");
                 _sendRoomPresetCommand($ip, $port, $room_preset_cmd, $zone);
             });
+            $max_audio_setup_delay = 1.8 if $max_audio_setup_delay < 1.8;
         }
     }
 
@@ -907,19 +930,22 @@ sub _sendPowerSourceAndVolume {
         $vol = 0  if $vol < 0;
         $vol = 98 if $vol > 98;
         my $vol_cmd = ($zone eq 'Z2' ? 'Z2' : 'MV') . sprintf("%02d", $vol);
-        my $url_vol = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$vol_cmd";
+        my $url_vol = _buildDirectCommandUrl($ip, $port, $vol_cmd);
 
-        _debugLog("[ACTION OUT] Receiver $rec: Scheduling Power-On Volume: $vol_cmd (+2000ms delay)");
-        _scheduleZoneTimer($state_key, $now + 2.0, sub {
+        _debugLog("[ACTION OUT] Receiver $rec: Scheduling Power-On Volume: $vol_cmd (+2100ms delay)");
+        _scheduleZoneTimer($state_key, $now + 2.1, sub {
             _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-On Volume command: $vol_cmd -> $url_vol");
-            _sendHttpRequest($url_vol);
-            _applyLmsVolumeSync($client, $vol, $now + 1.5, "[MIXER SYNC] Aligning LMS mixer volume to $vol for client");
+            _sendHttpRequest($url_vol) if $url_vol;
+            _applyLmsVolumeSync($client, $vol, $now + 3.6, "[MIXER SYNC] Aligning LMS mixer volume to $vol for client");
         });
+        $max_audio_setup_delay = 2.1 if $max_audio_setup_delay < 2.1;
     }
 
-    # 4. Startup Playlist Autoplay on Receiver Power-ON
+    # 4. Startup Playlist Autoplay on Receiver Power-ON (scheduled strictly after source/mode/preset/volume)
     if (!$is_already_on && $power_cmd) {
-        _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Plugin Power-On Command");
+        my $autoplay_delay = $max_audio_setup_delay + 0.4;
+        $autoplay_delay = 1.6 if $autoplay_delay < 1.6;
+        _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Plugin Power-On Command", $autoplay_delay);
     }
 }
 
@@ -1079,9 +1105,11 @@ sub _loadAndPlayDynamicPlaylist {
 }
 
 sub _playConfiguredPlaylist {
-    my ($client, $rec, $zone, $reason) = @_;
+    my ($client, $rec, $zone, $reason, $delay_sec) = @_;
     return unless $client && $rec && $zone;
     return unless _getZonePref($rec, $zone, 'play_playlist_on_power');
+
+    $delay_sec = 1.0 unless defined $delay_sec && $delay_sec >= 0;
 
     my $playlist_type = _getZonePref($rec, $zone, 'playlist_type') || 'standard';
     my $playlist = _getZonePref($rec, $zone, $playlist_type eq 'dynamic' ? 'dynamic_playlist' : 'playlist');
@@ -1114,9 +1142,9 @@ sub _playConfiguredPlaylist {
     $zone_is_playing{$state_key}          = 1;
     $zone_awaiting_resume{$state_key}     = 0;
 
-    _infoLog(sprintf("[AUTOPLAY] Receiver %d Inschakelen: Starten van %s '%s' op '%s' (Zone %s, Shuffle: %d, Reden: %s)",
+    _infoLog(sprintf("[AUTOPLAY] Receiver %d Inschakelen: Starten van %s '%s' op '%s' (Zone %s, Shuffle: %d, Delay: %.1fs, Reden: %s)",
         $rec, ($playlist_type eq 'dynamic' ? 'Dynamic Playlist' : 'Standaard Playlist'),
-        $playlist, $client_name, $zone, $shuffle, $reason || 'Power On'));
+        $playlist, $client_name, $zone, $shuffle, $delay_sec, $reason || 'Power On'));
 
     my $now_hires = _hiresTime();
     require Slim::Utils::Timers;
@@ -1129,7 +1157,7 @@ sub _playConfiguredPlaylist {
         }
     };
 
-    _scheduleZoneTimer($state_key, $now_hires + 1.0, $play_task);
+    _scheduleZoneTimer($state_key, $now_hires + $delay_sec, $play_task);
 }
 
 # --------------------------------------------------------------------------
@@ -1204,7 +1232,8 @@ sub volumeCallback {
     }
 
     my $vol_formatted = sprintf("%02d", $volume);
-    my $url = "http://$ip:$port/goform/formiPhoneAppDirect.xml?$zone$vol_formatted";
+    my $url = _buildDirectCommandUrl($ip, $port, "$zone$vol_formatted");
+    return unless $url;
     _infoLog("[VOLUME OUT] LMS '$client_name' ($volume) -> Receiver $rec (Zone $zone): $url");
     _sendHttpRequest($url);
 }
@@ -2189,19 +2218,31 @@ sub _applyMarantzZoneState {
     my $power_turned_on  = (defined $raw_power && $prev_power eq 'STANDBY' && !$is_standby) ? 1 : 0;
     my $power_turned_off = (defined $raw_power && $prev_power eq 'ON' && $is_standby) ? 1 : 0;
 
-    if ($power_turned_on) {
-        _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON)!");
-        _applyStartupAudioSettings($rec, $zone, 'POWER EVENT', 'bekrachtigen voor Hoofdzone');
+    my $now_hires        = _hiresTime();
+    my $in_startup_grace = ($last_startup_dispatch_time{$state_key} && ($now_hires - $last_startup_dispatch_time{$state_key} < 8)) ? 1 : 0;
 
-        if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
-            if (my $src_cmd = _cleanCmdParam($configured_source)) {
-                my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
-                if ($ip) {
-                    _infoLog("[POWER EVENT] Receiver $rec: Ingangsbron bekrachtigen: $src_cmd");
-                    _sendHttpRequest("http://$ip:$port/goform/formiPhoneAppDirect.xml?$src_cmd");
+    if ($power_turned_on) {
+        if ($in_startup_grace) {
+            _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON). Startup-grace actief; dubbele startup-commando's overgeslagen.");
+        } else {
+            _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON)!");
+            $last_startup_dispatch_time{$state_key} = $now_hires;
+
+            if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
+                if (my $src_cmd = _cleanCmdParam($configured_source)) {
+                    my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
+                    if ($ip) {
+                        _infoLog("[POWER EVENT] Receiver $rec: Ingangsbron bekrachtigen: $src_cmd");
+                        _sendCommand($ip, $port, $src_cmd, 'Source Switch');
+                    }
                 }
             }
-            _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec AVR Power-On Detected");
+
+            _applyStartupAudioSettings($rec, $zone, 'POWER EVENT', 'bekrachtigen voor Hoofdzone');
+
+            if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
+                _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec AVR Power-On Detected", 1.2);
+            }
         }
     }
 
@@ -2213,11 +2254,16 @@ sub _applyMarantzZoneState {
     # Detect input source switch to Lyrion while already powered on
     my $source_switched_to_lyrion = (defined $raw_input && $raw_input ne '' && !$is_standby && $prev_source ne 'UNKNOWN' && !_isSourceMatch($configured_source, $prev_source) && $source_matches) ? 1 : 0;
     if ($source_switched_to_lyrion) {
-        _infoLog("[SOURCE EVENT] ($origin) Receiver $rec Zone $zone bron gewijzigd naar Lyrion '$configured_source'.");
-        _applyStartupAudioSettings($rec, $zone, 'SOURCE EVENT', 'bekrachtigen voor Lyrion');
+        if ($power_turned_on || $in_startup_grace) {
+            _debugLog("[SOURCE EVENT] ($origin) Receiver $rec Zone $zone bronwissel naar Lyrion binnen startup-grace genegeerd (dubbele startup-commando's voorkomen).");
+        } else {
+            _infoLog("[SOURCE EVENT] ($origin) Receiver $rec Zone $zone bron gewijzigd naar Lyrion '$configured_source'.");
+            $last_startup_dispatch_time{$state_key} = $now_hires;
+            _applyStartupAudioSettings($rec, $zone, 'SOURCE EVENT', 'bekrachtigen voor Lyrion');
 
-        if (_getZonePref($rec, $zone, 'play_playlist_on_power') && !$client->isPlaying()) {
-            _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Source Switched to Lyrion");
+            if (_getZonePref($rec, $zone, 'play_playlist_on_power') && !$client->isPlaying()) {
+                _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Source Switched to Lyrion", 1.0);
+            }
         }
     }
 
