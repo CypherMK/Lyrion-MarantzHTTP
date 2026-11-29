@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.2.1';
+our $VERSION = '2.2.2';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -113,6 +113,8 @@ sub _allChangePrefKeys {
         for my $zone (@ZONES) {
             my @props = qw(
                 mac power_on source
+                set_volume_on_power power_volume
+                pause_on_off_or_source resume_on_source
                 play_playlist_on_power playlist_type playlist dynamic_playlist shuffle play_only_if_empty
                 power_off_on_idle idle_timeout
             );
@@ -127,6 +129,7 @@ $prefs->init(_buildInitDefaults());
 
 # Per-client state tracking for volume feedback loop prevention
 my %syncing_clients;
+my %sync_unlock_timers;
 my %last_marantz_synced_vol;
 my %last_marantz_vol_sync_time;
 
@@ -396,6 +399,12 @@ sub shutdownPlugin {
     stopPollingTimer();
     _cancelAllZoneTimers();
     _cancelAllIdleTimers();
+    require Slim::Utils::Timers;
+    for my $mac (keys %sync_unlock_timers) {
+        if (my $cb = delete $sync_unlock_timers{$mac}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+    }
 }
 
 sub clientLifecycleCallback {
@@ -640,16 +649,22 @@ sub _getClientForReceiverZone {
         for my $c (@clients) {
             return $c if $c && _clientMac($c) eq $target_mac;
         }
+        return undef;
     }
 
     if ($rec == 1 && $zone eq 'MV') {
         my $mac_z2 = _normalizeMac($prefs->get('mac_z2'));
+        my $r2_on  = $prefs->get('r2_enabled') ? 1 : 0;
+        my $r2_z1  = $r2_on ? _normalizeMac($prefs->get('r2_mac_z1')) : '';
+        my $r2_z2  = $r2_on ? _normalizeMac($prefs->get('r2_mac_z2')) : '';
         for my $c (@clients) {
             next unless $c;
             my $mac = _clientMac($c);
-            return $c if !$mac_z2 || ($mac ne $mac_z2);
+            next if $mac_z2 && $mac eq $mac_z2;
+            next if $r2_z1  && $mac eq $r2_z1;
+            next if $r2_z2  && $mac eq $r2_z2;
+            return $c;
         }
-        return $clients[0];
     }
     return undef;
 }
@@ -853,7 +868,8 @@ sub playbackCallback {
 sub _scheduleZoneTimer {
     my ($state_key, $run_at, $sub) = @_;
     Slim::Utils::Timers::setTimer(undef, $run_at, $sub);
-    push @{ $zone_pending_timers{$state_key} }, $sub if $zone_pending_timers{$state_key};
+    $zone_pending_timers{$state_key} ||= [];
+    push @{ $zone_pending_timers{$state_key} }, $sub;
 }
 
 sub _sendPowerSourceAndVolume {
@@ -960,7 +976,15 @@ sub _applyLmsVolumeSync {
     eval { $client->execute(['mixer', 'volume', $vol]); };
     eval { $client->volume($vol); };
     require Slim::Utils::Timers;
-    Slim::Utils::Timers::setTimer(undef, $clear_at, sub { $syncing_clients{$mac} = 0; });
+    if (my $old_timer = delete $sync_unlock_timers{$mac}) {
+        eval { Slim::Utils::Timers::killTimers(undef, $old_timer); };
+    }
+    my $unlock_cb = sub {
+        delete $sync_unlock_timers{$mac};
+        $syncing_clients{$mac} = 0;
+    };
+    $sync_unlock_timers{$mac} = $unlock_cb;
+    Slim::Utils::Timers::setTimer(undef, $clear_at, $unlock_cb);
 }
 
 # --------------------------------------------------------------------------
@@ -1080,6 +1104,13 @@ sub _loadAndPlayDynamicPlaylist {
         } ],
     );
 
+    my $before_len    = eval { $client->playlistLength() } || 0;
+    my $before_change = eval { $client->playlistChangeTime() };
+    my $before_first  = eval {
+        my $s = Slim::Player::Playlist::song($client, 0);
+        $s ? $s->url : '';
+    } || '';
+
     CID_LOOP:
     for my $cid (@candidate_ids) {
         _infoLog("[AUTOPLAY DYNAMIC v4.7.1] Probeer Dynamic Playlist activatie met ID: '$cid' op '$client_name'...");
@@ -1087,7 +1118,18 @@ sub _loadAndPlayDynamicPlaylist {
             my ($label, $fn) = @$method;
             $fn->($cid);
             $total_tracks = eval { $client->playlistLength() } || 0;
-            if ($total_tracks > 0) {
+            my $after_change = eval { $client->playlistChangeTime() };
+            my $after_first  = eval {
+                my $s = Slim::Player::Playlist::song($client, 0);
+                $s ? $s->url : '';
+            } || '';
+            my $queue_updated = ($total_tracks > 0) && (
+                $before_len == 0 ||
+                $total_tracks != $before_len ||
+                $after_first ne $before_first ||
+                (defined $after_change && defined $before_change && $after_change != $before_change)
+            );
+            if ($queue_updated) {
                 $activated_id = $cid;
                 _infoLog("[AUTOPLAY DYNAMIC v4.7.1] Gelukt via $label! Wachtrij bevat $total_tracks tracks (ID: '$cid').");
                 last CID_LOOP;
@@ -1937,7 +1979,7 @@ sub parseTelnetLine {
     if ($u =~ /^Z2([A-Z0-9\/ _-]+)$/) {
         my $sub = $1;
         $sub =~ s/^\s+|\s+$//g;
-        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|FAVORITE|SLP)/) {
+        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|SMART|FAVORITE|SLP)/) {
             return { zone => 'Z2', input => $sub };
         }
     }
