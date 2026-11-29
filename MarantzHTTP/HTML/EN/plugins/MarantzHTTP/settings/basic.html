@@ -160,10 +160,13 @@
 </style>
 
 [% BLOCK marantz_receiver_general %]
-    [% SET p_ip   = "pref_${r_prefix}ip" %]
-    [% SET p_port = "pref_${r_prefix}port" %]
-    [% SET p_sync = "pref_${r_prefix}sync_volume" %]
-    [% SET p_poll = "pref_${r_prefix}poll_interval" %]
+    [% SET p_ip           = "pref_${r_prefix}ip" %]
+    [% SET p_port         = "pref_${r_prefix}port" %]
+    [% SET p_sync         = "pref_${r_prefix}sync_volume" %]
+    [% SET p_poll         = "pref_${r_prefix}poll_interval" %]
+    [% SET p_standby_poll = "pref_${r_prefix}standby_poll_interval" %]
+    [% SET p_telnet       = "pref_${r_prefix}telnet_enabled" %]
+    [% SET p_telnet_port  = "pref_${r_prefix}telnet_port" %]
     <fieldset class="marantz-group">
         <legend>[% section_key | string %]</legend>
 
@@ -204,6 +207,36 @@
             </div>
             <div class="marantz-control">
                 <input type="number" min="1" max="10" class="stdedit" name="[% p_poll %]" id="[% r_prefix %]poll_interval" value="[% prefs.$p_poll || 2 %]" style="width: 100px;">
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label sub" for="[% r_prefix %]standby_poll_interval">[% "PLUGIN_MARANTZHTTP_STANDBY_POLL_INTERVAL" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_STANDBY_POLL_INTERVAL_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input type="number" min="0" max="60" class="stdedit" name="[% p_standby_poll %]" id="[% r_prefix %]standby_poll_interval" value="[% IF prefs.$p_standby_poll == '0' %]0[% ELSE %][% prefs.$p_standby_poll || 15 %][% END %]" style="width: 100px;">
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]telnet_enabled">[% "PLUGIN_MARANTZHTTP_TELNET_ENABLED" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_TELNET_ENABLED_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input name="[% p_telnet %]" id="[% r_prefix %]telnet_enabled" value="1" type="checkbox" [% IF prefs.$p_telnet %] checked [% END %]>
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label sub" for="[% r_prefix %]telnet_port">[% "PLUGIN_MARANTZHTTP_TELNET_PORT" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_TELNET_PORT_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input type="number" min="1" max="65535" class="stdedit" name="[% p_telnet_port %]" id="[% r_prefix %]telnet_port" value="[% prefs.$p_telnet_port || 23 %]" style="width: 100px;">
             </div>
         </div>
     </fieldset>
@@ -814,7 +847,8 @@
                     if (badge) {
                         badge.style.display = 'inline-block';
                         badge.style.color = '#15803d';
-                        badge.innerText = '✓ ' + (data.model || 'Receiver ' + recIdx) + ' gedetecteerd (Actieve modus: ' + (data.current_sound_mode || 'STEREO') + ')';
+                        var telnetNote = (data.telnet_status && data.telnet_status !== 'disabled') ? ' | Telnet: ' + data.telnet_status : '';
+                        badge.innerText = '✓ ' + (data.model || 'Receiver ' + recIdx) + ' gedetecteerd (Actieve modus: ' + (data.current_sound_mode || 'STEREO') + telnetNote + ')';
                     }
                     var uiSuffix = (recIdx === 2) ? 'r2_z1' : 'z1';
                     var smSelect = document.getElementById('sound_mode_' + uiSuffix);

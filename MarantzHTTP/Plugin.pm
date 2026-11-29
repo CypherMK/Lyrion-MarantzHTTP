@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.1.1';
+our $VERSION = '2.2.0';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -19,10 +19,13 @@ my %ZONE_STATUS_ENDPOINTS = (
 );
 
 my %RECEIVER_DEFAULTS = (
-    ip            => '',
-    port          => '8080',
-    sync_volume   => 1,
-    poll_interval => 2,
+    ip                    => '',
+    port                  => '8080',
+    sync_volume           => 1,
+    poll_interval         => 2,
+    standby_poll_interval => 15,
+    telnet_enabled        => 0,
+    telnet_port           => 23,
 );
 
 my %ZONE_DEFAULTS = (
@@ -106,7 +109,7 @@ sub _allChangePrefKeys {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @keys, 'r2_enabled' if $rec == 2;
-        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval ip port);
+        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port ip port);
         for my $zone (@ZONES) {
             my @props = qw(
                 mac power_on source
@@ -141,6 +144,13 @@ my %mismatch_counter;         # consecutive mismatch poll count
 my %match_counter;            # consecutive match poll count
 my %zone_idle_timers;         # Active timer callbacks for idle/pause auto power-off
 my %zone_idle_start_time;     # Timestamp when idle countdown was started
+
+# Per-receiver adaptive polling & optional Telnet push state
+my %receiver_poll_timers;         # Active timer callback ref per receiver
+my %receiver_poll_interval_used;  # Last scheduled interval (seconds) per receiver
+my %receiver_http_errors;         # Consecutive HTTP poll failure count per receiver
+my %telnet_state;                 # Per-receiver Telnet socket, buffer, and reconnect state
+my %telnet_fail_safe_timers;      # Short settle timers for Telnet fail-safe evaluation
 
 # --------------------------------------------------------------------------
 # Logging & Time Helpers
@@ -220,6 +230,18 @@ sub _getTargetPort {
     $port =~ s/^\s+|\s+$//g;
     $port =~ s/[^0-9]//g;
     return $port ne '' ? $port : '8080';
+}
+
+sub _getTelnetPort {
+    my $rec = shift || 1;
+    my $port = _getReceiverPref($rec, 'telnet_port');
+    return 23 unless defined $port;
+    $port =~ s/^\s+|\s+$//g;
+    $port =~ s/[^0-9]//g;
+    return 23 unless $port ne '';
+    my $num = int($port);
+    $num = 23 if $num < 1 || $num > 65535;
+    return $num;
 }
 
 sub _isReceiverEnabled {
@@ -319,8 +341,8 @@ sub initPlugin {
     Slim::Control::Request::subscribe(\&clientLifecycleCallback, [['client'], ['new', 'reconnect', 'forget', 'iport']]);
     Slim::Control::Request::subscribe(\&clientLifecycleCallback, [['power']]);
 
-    # Re-evaluate polling immediately on preference changes
-    eval { $prefs->setChange(\&checkAndManagePolling, _allChangePrefKeys()); };
+    # Re-evaluate Telnet & polling immediately on preference changes
+    eval { $prefs->setChange(\&_onPreferencesChanged, _allChangePrefKeys()); };
 
     # Register AJAX playlists and receiver detection endpoints
     eval {
@@ -331,19 +353,29 @@ sub initPlugin {
         }
     };
 
-    _infoLog(sprintf("MarantzHTTP v$VERSION initialized. Receiver 1: %s:%s",
-        _getTargetIp(1) || '[Not Configured]', _getTargetPort(1)));
+    _infoLog(sprintf("MarantzHTTP v$VERSION initialized. Receiver 1: %s:%s (Telnet push: %s)",
+        _getTargetIp(1) || '[Not Configured]', _getTargetPort(1),
+        _getReceiverPref(1, 'telnet_enabled') ? 'ENABLED port ' . _getTelnetPort(1) : 'DISABLED'));
 
     if ($prefs->get('r2_enabled')) {
-        _infoLog(sprintf("MarantzHTTP: Receiver 2 is ENABLED. Target AVR 2: %s:%s",
-            _getTargetIp(2) || '[Not Configured]', _getTargetPort(2)));
+        _infoLog(sprintf("MarantzHTTP: Receiver 2 is ENABLED. Target AVR 2: %s:%s (Telnet push: %s)",
+            _getTargetIp(2) || '[Not Configured]', _getTargetPort(2),
+            _getReceiverPref(2, 'telnet_enabled') ? 'ENABLED port ' . _getTelnetPort(2) : 'DISABLED'));
     }
 
+    syncTelnetConnections();
+    checkAndManagePolling();
+}
+
+sub _onPreferencesChanged {
+    syncTelnetConnections();
     checkAndManagePolling();
 }
 
 sub shutdownPlugin {
-    _infoLog("MarantzHTTP plugin shutting down. Stopping all timers.");
+    _infoLog("MarantzHTTP plugin shutting down. Stopping all timers and Telnet listeners.");
+    _disconnectAllTelnet();
+    _cancelAllTelnetFailSafeTimers();
     stopPollingTimer();
     _cancelAllZoneTimers();
     _cancelAllIdleTimers();
@@ -1178,7 +1210,7 @@ sub volumeCallback {
 }
 
 # --------------------------------------------------------------------------
-# Playback Monitoring & Polling Management
+# Playback Monitoring & Per-Receiver Adaptive Polling Management
 # --------------------------------------------------------------------------
 sub shouldPollReceiver {
     my $rec = shift || 1;
@@ -1210,74 +1242,211 @@ sub shouldPollMarantz {
     return 0;
 }
 
-sub _effectivePollInterval {
-    my $interval = int($prefs->get('poll_interval') || 2);
-    if ($prefs->get('r2_enabled')) {
-        my $int2 = int($prefs->get('r2_poll_interval') || 2);
-        $interval = $int2 if $int2 < $interval;
-    }
+sub _getActivePollInterval {
+    my $rec = shift || 1;
+    my $raw = _getReceiverPref($rec, 'poll_interval');
+    my $interval = (defined $raw && $raw ne '') ? int($raw) : 2;
     $interval = 2  if $interval < 1;
     $interval = 10 if $interval > 10;
     return $interval;
 }
 
+sub _getStandbyPollInterval {
+    my $rec = shift || 1;
+    my $raw = _getReceiverPref($rec, 'standby_poll_interval');
+    my $interval = (defined $raw && $raw ne '') ? int($raw) : 15;
+    return 0 if $interval <= 0;
+    $interval = 5  if $interval < 5;
+    $interval = 60 if $interval > 60;
+    my $active = _getActivePollInterval($rec);
+    $interval = $active if $interval < $active;
+    return $interval;
+}
+
+sub _isReceiverIdleStandby {
+    my $rec = shift || 1;
+    my $now = time();
+    my $has_known_standby = 0;
+
+    for my $zone (@ZONES) {
+        my $state_key = "$rec:$zone";
+        return 0 if $zone_is_playing{$state_key};
+        return 0 if $zone_idle_timers{$state_key};
+        return 0 if ($now - ($last_poweron_time{$state_key} || 0)) < 15;
+
+        my $client = _getClientForReceiverZone($rec, $zone);
+        return 0 if $client && eval { $client->isPlaying() };
+
+        my $pwr = $receiver_power_state{$state_key};
+        if (defined $pwr && $pwr eq 'ON') {
+            return 0;
+        }
+        if (defined $pwr && $pwr eq 'STANDBY') {
+            $has_known_standby = 1;
+        }
+    }
+
+    return 1 if $has_known_standby;
+    return 1 if ($receiver_http_errors{$rec} || 0) >= 2;
+    return 0;
+}
+
+sub _effectiveReceiverPollInterval {
+    my $rec = shift || 1;
+    my $active_int  = _getActivePollInterval($rec);
+    my $standby_int = _getStandbyPollInterval($rec);
+
+    if (_isTelnetConnected($rec)) {
+        # Telnet push provides instant state/volume updates; keep a slow HTTP safety resync
+        my $resync_int = ($standby_int > 30) ? $standby_int : 30;
+        return $resync_int;
+    }
+
+    if ($standby_int > 0 && _isReceiverIdleStandby($rec)) {
+        return $standby_int;
+    }
+
+    return $active_int;
+}
+
+sub _effectivePollInterval {
+    my $interval = _effectiveReceiverPollInterval(1);
+    if ($prefs->get('r2_enabled')) {
+        my $int2 = _effectiveReceiverPollInterval(2);
+        $interval = $int2 if $int2 < $interval;
+    }
+    return $interval;
+}
+
 sub checkAndManagePolling {
-    if (shouldPollMarantz()) {
-        _debugLog("[POLL MANAGER] Active receiver and player configuration. Ensuring background polling timer is running.");
-        startPollingTimer();
-    } else {
-        _debugLog("[POLL MANAGER] No active player or sync enabled. Stopping background polling timer.");
-        stopPollingTimer();
+    syncTelnetConnections();
+
+    for my $rec (@RECEIVERS) {
+        if (shouldPollReceiver($rec)) {
+            my $desired = _effectiveReceiverPollInterval($rec);
+            my $current = $receiver_poll_interval_used{$rec};
+            if (!$receiver_poll_timers{$rec} || !defined($current) || $current != $desired) {
+                _debugLog("[POLL MANAGER] Receiver $rec: Ensuring adaptive polling timer (interval=${desired}s, telnet=" . getTelnetStatus($rec) . ").");
+                _scheduleReceiverPoll($rec, $desired);
+            }
+        } else {
+            if ($receiver_poll_timers{$rec}) {
+                _debugLog("[POLL MANAGER] Receiver $rec: No active player or sync enabled. Stopping polling timer.");
+                _stopReceiverPollTimer($rec);
+            }
+        }
     }
 }
 
 sub startPollingTimer {
-    stopPollingTimer();
-    return unless shouldPollMarantz();
-
-    require Slim::Utils::Timers;
-    Slim::Utils::Timers::setTimer(undef, _hiresTime() + _effectivePollInterval(), \&pollTimerCallback);
+    for my $rec (@RECEIVERS) {
+        _stopReceiverPollTimer($rec);
+        next unless shouldPollReceiver($rec);
+        _scheduleReceiverPoll($rec, _effectiveReceiverPollInterval($rec));
+    }
 }
 
 sub stopPollingTimer {
+    for my $rec (@RECEIVERS) {
+        _stopReceiverPollTimer($rec);
+    }
     require Slim::Utils::Timers;
     eval { Slim::Utils::Timers::killTimers(undef, \&pollTimerCallback); };
 }
 
-sub pollTimerCallback {
-    unless (shouldPollMarantz()) {
-        _debugLog("[POLL TIMER] Condition not met during tick. Polling paused.");
+sub _stopReceiverPollTimer {
+    my $rec = shift || 1;
+    require Slim::Utils::Timers;
+    if (my $cb = delete $receiver_poll_timers{$rec}) {
+        eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+    }
+    delete $receiver_poll_interval_used{$rec};
+}
+
+sub _scheduleReceiverPoll {
+    my ($rec, $interval) = @_;
+    return unless $rec;
+
+    _stopReceiverPollTimer($rec);
+    return unless shouldPollReceiver($rec);
+
+    $interval = _effectiveReceiverPollInterval($rec) unless defined $interval;
+    $receiver_poll_interval_used{$rec} = $interval;
+
+    require Slim::Utils::Timers;
+    my $cb;
+    $cb = sub {
+        delete $receiver_poll_timers{$rec};
+        _pollReceiverTick($rec);
+    };
+    $receiver_poll_timers{$rec} = $cb;
+    Slim::Utils::Timers::setTimer(undef, _hiresTime() + $interval, $cb);
+}
+
+sub _rescheduleReceiverPoll {
+    my $rec = shift || 1;
+    return unless shouldPollReceiver($rec);
+    my $desired = _effectiveReceiverPollInterval($rec);
+    my $prev    = $receiver_poll_interval_used{$rec};
+    if (!$receiver_poll_timers{$rec} || !defined($prev) || $prev != $desired) {
+        _debugLog(sprintf("[ADAPTIVE POLL] Receiver %d interval updated: %ss -> %ss (telnet=%s)",
+            $rec, defined($prev) ? $prev : 'none', $desired, getTelnetStatus($rec)));
+        _scheduleReceiverPoll($rec, $desired);
+    }
+}
+
+sub _pollReceiverTick {
+    my $rec = shift || 1;
+    unless (shouldPollReceiver($rec)) {
+        _debugLog("[POLL TIMER] Receiver $rec condition not met during tick. Polling paused.");
+        _stopReceiverPollTimer($rec);
         return;
     }
 
-    pollActiveMarantzZones();
+    if (_isTelnetConnected($rec)) {
+        _checkTelnetKeepalive($rec);
+    }
 
-    require Slim::Utils::Timers;
-    Slim::Utils::Timers::setTimer(undef, _hiresTime() + _effectivePollInterval(), \&pollTimerCallback);
+    pollReceiverZones($rec);
+
+    my $next_interval = _effectiveReceiverPollInterval($rec);
+    _scheduleReceiverPoll($rec, $next_interval);
+}
+
+sub pollTimerCallback {
+    for my $rec (@RECEIVERS) {
+        _pollReceiverTick($rec) if shouldPollReceiver($rec);
+    }
 }
 
 # --------------------------------------------------------------------------
-# Volume Sync & Status Polling: Marantz -> Lyrion
+# Volume Sync & Status Polling: Marantz -> Lyrion (HTTP + Adaptive Poll)
 # --------------------------------------------------------------------------
+sub pollReceiverZones {
+    my $rec = shift || 1;
+    return unless _isReceiverEnabled($rec) && shouldPollReceiver($rec);
+
+    my $ip   = _getTargetIp($rec);
+    my $port = _getTargetPort($rec);
+    return unless $ip;
+
+    for my $zone (@ZONES) {
+        my $client = _getClientForReceiverZone($rec, $zone);
+        next unless $client;
+        if ($zone eq 'Z2') {
+            next unless (_getZonePref($rec, 'Z2', 'mac') ||
+                         _getZonePref($rec, 'Z2', 'power_on') ||
+                         _getZonePref($rec, 'Z2', 'play_playlist_on_power'));
+        }
+        my $zone_label = ($zone eq 'MV') ? 'Main Zone' : 'Zone 2';
+        _debugLog("[POLL OUT] Polling Receiver $rec $zone_label XML status from $ip:$port...");
+        _queryMarantzStatus($rec, $ip, $port, $zone, $ZONE_STATUS_ENDPOINTS{$zone}, $client);
+    }
+}
+
 sub pollActiveMarantzZones {
     for my $rec (@RECEIVERS) {
-        next unless _isReceiverEnabled($rec) && shouldPollReceiver($rec);
-        my $ip   = _getTargetIp($rec);
-        my $port = _getTargetPort($rec);
-        next unless $ip;
-
-        for my $zone (@ZONES) {
-            my $client = _getClientForReceiverZone($rec, $zone);
-            next unless $client;
-            if ($zone eq 'Z2') {
-                next unless (_getZonePref($rec, 'Z2', 'mac') ||
-                             _getZonePref($rec, 'Z2', 'power_on') ||
-                             _getZonePref($rec, 'Z2', 'play_playlist_on_power'));
-            }
-            my $zone_label = ($zone eq 'MV') ? 'Main Zone' : 'Zone 2';
-            _debugLog("[POLL OUT] Polling Receiver $rec $zone_label XML status from $ip:$port...");
-            _queryMarantzStatus($rec, $ip, $port, $zone, $ZONE_STATUS_ENDPOINTS{$zone}, $client);
-        }
+        pollReceiverZones($rec);
     }
 }
 
@@ -1290,6 +1459,7 @@ sub _queryMarantzStatus {
         sub {
             my $res = shift;
             my $content = eval { $res->content() } || eval { $res->result() } || '';
+            $receiver_http_errors{$rec} = 0;
             _debugLog("[POLL RESP] Receiver $rec: Received XML status for Zone $zone (" . length($content) . " bytes)");
             _handleMarantzXmlResponse($rec, $content, $zone, $client);
         },
@@ -1303,17 +1473,469 @@ sub _queryMarantzStatus {
                     sub {
                         my $res2 = shift;
                         my $c2 = eval { $res2->content() } || eval { $res2->result() } || '';
+                        $receiver_http_errors{$rec} = 0;
                         _handleMarantzXmlResponse($rec, $c2, $zone, $client);
                     },
-                    sub {},
+                    sub {
+                        $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
+                        _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
+                    },
                     { timeout => 3 }
                 );
                 $http_fallback->get($fallback_url);
+            } else {
+                $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
+                _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
             }
         },
         { timeout => 3 }
     );
     $http->get($url);
+}
+
+# --------------------------------------------------------------------------
+# Optional Telnet Push Mode (TCP Port 23) with Automatic HTTP Fallback
+# --------------------------------------------------------------------------
+sub _isTelnetConnected {
+    my $rec = shift || 1;
+    my $st = $telnet_state{$rec};
+    return ($st && $st->{connected} && $st->{sock}) ? 1 : 0;
+}
+
+sub getTelnetStatus {
+    my $rec = shift || 1;
+    return 'disabled' unless _isReceiverEnabled($rec) && _getReceiverPref($rec, 'telnet_enabled');
+    my $st = $telnet_state{$rec};
+    return 'connected'    if $st && $st->{connected} && $st->{sock};
+    return 'connecting'   if $st && $st->{connecting};
+    return 'reconnecting';
+}
+
+sub syncTelnetConnections {
+    for my $rec (@RECEIVERS) {
+        if (_isReceiverEnabled($rec) && _getReceiverPref($rec, 'telnet_enabled') && shouldPollReceiver($rec)) {
+            _ensureTelnetConnection($rec);
+        } else {
+            _disconnectTelnet($rec, 1);
+        }
+    }
+}
+
+sub _ensureTelnetConnection {
+    my $rec = shift || 1;
+    my $ip   = _getTargetIp($rec);
+    my $port = _getTelnetPort($rec);
+    return unless $ip;
+
+    my $st = $telnet_state{$rec};
+    if ($st && ($st->{connected} || $st->{connecting})) {
+        if (($st->{ip} || '') eq $ip && ($st->{port} || 23) == $port) {
+            return;
+        }
+        _disconnectTelnet($rec, 1);
+    }
+
+    return if $st && $st->{reconnect_timer};
+    _connectTelnet($rec);
+}
+
+sub _disconnectTelnet {
+    my ($rec, $reset_backoff) = @_;
+    my $st = $telnet_state{$rec};
+    return unless $st;
+
+    require Slim::Utils::Timers;
+    if (my $rt = delete $st->{reconnect_timer}) {
+        eval { Slim::Utils::Timers::killTimers(undef, $rt); };
+    }
+    if (my $ct = delete $st->{connect_timer}) {
+        eval { Slim::Utils::Timers::killTimers(undef, $ct); };
+    }
+
+    if (my $sock = delete $st->{sock}) {
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::removeRead($sock);
+            Slim::Networking::Select::removeWrite($sock);
+            Slim::Networking::Select::removeError($sock);
+        };
+        eval { close($sock); };
+    }
+
+    $st->{connected}      = 0;
+    $st->{connecting}     = 0;
+    $st->{buffer}         = '';
+    $st->{keepalive_sent} = 0;
+    $st->{backoff}        = 5 if $reset_backoff;
+}
+
+sub _disconnectAllTelnet {
+    for my $rec (@RECEIVERS) {
+        _disconnectTelnet($rec, 1);
+    }
+}
+
+sub _cancelAllTelnetFailSafeTimers {
+    require Slim::Utils::Timers;
+    for my $key (keys %telnet_fail_safe_timers) {
+        if (my $cb = delete $telnet_fail_safe_timers{$key}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+    }
+}
+
+sub _connectTelnet {
+    my $rec = shift || 1;
+    return unless _isReceiverEnabled($rec) && _getReceiverPref($rec, 'telnet_enabled');
+
+    my $ip   = _getTargetIp($rec);
+    my $port = _getTelnetPort($rec);
+    return unless $ip;
+
+    _disconnectTelnet($rec, 0);
+
+    my $st = $telnet_state{$rec} ||= { backoff => 5 };
+    $st->{ip}             = $ip;
+    $st->{port}           = $port;
+    $st->{connected}      = 0;
+    $st->{connecting}     = 1;
+    $st->{buffer}         = '';
+    $st->{keepalive_sent} = 0;
+
+    _infoLog("[TELNET] Receiver $rec: Connecting non-blocking push socket to $ip:$port...");
+
+    my $sock;
+    eval {
+        require IO::Socket::INET;
+        require Fcntl;
+        $sock = IO::Socket::INET->new(
+            PeerAddr => $ip,
+            PeerPort => $port,
+            Proto    => 'tcp',
+            Blocking => 0,
+        );
+        if ($sock) {
+            my $flags = fcntl($sock, Fcntl::F_GETFL(), 0);
+            fcntl($sock, Fcntl::F_SETFL(), $flags | Fcntl::O_NONBLOCK()) if defined $flags;
+        }
+    };
+
+    unless ($sock) {
+        _warnLog("[TELNET] Receiver $rec: Failed to initiate TCP socket to $ip:$port ($!). Falling back to HTTP polling.");
+        $st->{connecting} = 0;
+        _scheduleTelnetReconnect($rec);
+        _rescheduleReceiverPoll($rec);
+        return;
+    }
+
+    $st->{sock} = $sock;
+
+    eval {
+        require Slim::Networking::Select;
+        Slim::Networking::Select::addWrite($sock, sub { _onTelnetWritable($rec, $sock); });
+        Slim::Networking::Select::addError($sock, sub { _onTelnetError($rec, $sock, 'Socket error during connect'); });
+    };
+    if ($@) {
+        _warnLog("[TELNET] Receiver $rec: Slim::Networking::Select error: $@. Using HTTP fallback.");
+        _disconnectTelnet($rec, 0);
+        _scheduleTelnetReconnect($rec);
+        _rescheduleReceiverPoll($rec);
+        return;
+    }
+
+    require Slim::Utils::Timers;
+    my $connect_timeout_cb = sub {
+        return unless $telnet_state{$rec} && $telnet_state{$rec}->{connecting};
+        _warnLog("[TELNET] Receiver $rec: Connection timeout to $ip:$port. Falling back to HTTP polling.");
+        _handleTelnetDisconnect($rec, 'Connect timeout');
+    };
+    $st->{connect_timer} = $connect_timeout_cb;
+    Slim::Utils::Timers::setTimer(undef, _hiresTime() + 5, $connect_timeout_cb);
+}
+
+sub _onTelnetWritable {
+    my ($rec, $sock) = @_;
+    my $st = $telnet_state{$rec};
+    return unless $st && $st->{sock} && $st->{sock} == $sock;
+
+    eval {
+        require Slim::Networking::Select;
+        Slim::Networking::Select::removeWrite($sock);
+    };
+    if (my $ct = delete $st->{connect_timer}) {
+        require Slim::Utils::Timers;
+        eval { Slim::Utils::Timers::killTimers(undef, $ct); };
+    }
+
+    my $sock_err = 0;
+    eval {
+        require Socket;
+        my $packed = getsockopt($sock, Socket::SOL_SOCKET(), Socket::SO_ERROR());
+        $sock_err = unpack('i', $packed) if defined $packed;
+    };
+
+    if ($sock_err) {
+        $! = $sock_err;
+        _warnLog("[TELNET] Receiver $rec: Connect failed to $st->{ip}:$st->{port} ($!). Using HTTP fallback.");
+        _handleTelnetDisconnect($rec, "Connect failed: $!");
+        return;
+    }
+
+    $st->{connecting}     = 0;
+    $st->{connected}      = 1;
+    $st->{backoff}        = 5;
+    $st->{last_rx_time}   = time();
+    $st->{keepalive_sent} = 0;
+
+    _infoLog("[TELNET] Receiver $rec: Connected to $st->{ip}:$st->{port}. Instant push mode active.");
+
+    eval {
+        require Slim::Networking::Select;
+        Slim::Networking::Select::addRead($sock, sub { _onTelnetReadable($rec, $sock); });
+        Slim::Networking::Select::addError($sock, sub { _onTelnetError($rec, $sock, 'Socket error'); });
+    };
+
+    _rescheduleReceiverPoll($rec);
+    _sendTelnetInitialQueries($rec);
+}
+
+sub _onTelnetReadable {
+    my ($rec, $sock) = @_;
+    my $st = $telnet_state{$rec};
+    return unless $st && $st->{sock} && $st->{sock} == $sock;
+
+    require Errno;
+    my $chunk = '';
+    my $bytes = sysread($sock, $chunk, 4096);
+
+    if (!defined $bytes) {
+        return if $!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR};
+        _handleTelnetDisconnect($rec, "Read error: $!");
+        return;
+    }
+
+    if ($bytes == 0) {
+        _handleTelnetDisconnect($rec, 'Remote closed connection (EOF)');
+        return;
+    }
+
+    $st->{last_rx_time}   = time();
+    $st->{keepalive_sent} = 0;
+    $st->{buffer} .= $chunk;
+
+    while ($st->{buffer} =~ s/^([^\r\n]*)[\r\n]+//) {
+        my $line = $1;
+        $line =~ s/^\s+|\s+$//g;
+        next if $line eq '';
+        _handleTelnetLine($rec, $line);
+    }
+
+    # Prevent unbounded buffer growth if an unexpected binary stream arrives
+    if (length($st->{buffer}) > 8192) {
+        $st->{buffer} = substr($st->{buffer}, -1024);
+    }
+}
+
+sub _onTelnetError {
+    my ($rec, $sock, $reason) = @_;
+    my $st = $telnet_state{$rec};
+    return unless $st && $st->{sock} && $st->{sock} == $sock;
+    _handleTelnetDisconnect($rec, $reason || 'Socket error');
+}
+
+sub _handleTelnetDisconnect {
+    my ($rec, $reason) = @_;
+    my $st = $telnet_state{$rec};
+    my $was_connected = ($st && $st->{connected}) ? 1 : 0;
+
+    _disconnectTelnet($rec, 0);
+
+    if ($was_connected) {
+        _warnLog("[TELNET] Receiver $rec: Disconnected ($reason). Falling back to adaptive HTTP polling.");
+    } else {
+        _debugLog("[TELNET] Receiver $rec: Connection closed/failed ($reason). HTTP fallback active.");
+    }
+
+    _rescheduleReceiverPoll($rec);
+    if (_isReceiverEnabled($rec) && _getReceiverPref($rec, 'telnet_enabled') && shouldPollReceiver($rec)) {
+        _scheduleTelnetReconnect($rec);
+    }
+}
+
+sub _scheduleTelnetReconnect {
+    my $rec = shift || 1;
+    my $st = $telnet_state{$rec} ||= { backoff => 5 };
+    return if $st->{reconnect_timer};
+    return unless _isReceiverEnabled($rec) && _getReceiverPref($rec, 'telnet_enabled') && shouldPollReceiver($rec);
+
+    my $delay = $st->{backoff} || 5;
+    my $next_backoff = $delay * 2;
+    $next_backoff = 60 if $next_backoff > 60;
+    $st->{backoff} = $next_backoff;
+
+    _debugLog("[TELNET] Receiver $rec: Scheduling reconnect in ${delay}s (next backoff ${next_backoff}s).");
+
+    require Slim::Utils::Timers;
+    my $cb = sub {
+        delete $st->{reconnect_timer} if $telnet_state{$rec};
+        _connectTelnet($rec);
+    };
+    $st->{reconnect_timer} = $cb;
+    Slim::Utils::Timers::setTimer(undef, _hiresTime() + $delay, $cb);
+}
+
+sub _sendTelnetRaw {
+    my ($rec, $cmd) = @_;
+    return 0 unless $cmd;
+    my $st = $telnet_state{$rec};
+    return 0 unless $st && $st->{connected} && $st->{sock};
+
+    my $payload = "$cmd\r";
+    my $written = eval { syswrite($st->{sock}, $payload) };
+    if (!defined $written) {
+        _handleTelnetDisconnect($rec, "Write error: $!");
+        return 0;
+    }
+    $st->{last_tx_time} = time();
+    return 1;
+}
+
+sub _sendTelnetInitialQueries {
+    my $rec = shift || 1;
+    my @queries = ('ZM?', 'MV?', 'SI?', 'MS?');
+    if (_getZonePref($rec, 'Z2', 'mac') ||
+        _getZonePref($rec, 'Z2', 'power_on') ||
+        _getZonePref($rec, 'Z2', 'play_playlist_on_power')) {
+        push @queries, 'Z2?';
+    }
+
+    require Slim::Utils::Timers;
+    my $now = _hiresTime();
+    for my $i (0 .. $#queries) {
+        my $q = $queries[$i];
+        Slim::Utils::Timers::setTimer(undef, $now + ($i * 0.15), sub {
+            _sendTelnetRaw($rec, $q) if _isTelnetConnected($rec);
+        });
+    }
+}
+
+sub _checkTelnetKeepalive {
+    my $rec = shift || 1;
+    my $st = $telnet_state{$rec};
+    return unless $st && $st->{connected} && $st->{sock};
+
+    my $idle = time() - ($st->{last_rx_time} || 0);
+    if ($idle >= 105 && $st->{keepalive_sent}) {
+        _warnLog("[TELNET] Receiver $rec: Keepalive probe timed out after ${idle}s. Reconnecting and using HTTP fallback.");
+        _handleTelnetDisconnect($rec, 'Keepalive timeout');
+    } elsif ($idle >= 90 && !$st->{keepalive_sent}) {
+        _debugLog("[TELNET] Receiver $rec: Socket silent for ${idle}s. Sending keepalive probe (PW?).");
+        $st->{keepalive_sent} = 1;
+        _sendTelnetRaw($rec, 'PW?');
+    }
+}
+
+sub parseTelnetLine {
+    my $line = shift;
+    return undef unless defined $line;
+    $line =~ s/^\s+|\s+$//g;
+    return undef if $line eq '';
+
+    my $u = uc($line);
+
+    # Main system standby powers off all zones
+    return { zone => 'ALL', power => 'STANDBY' } if $u eq 'PWSTANDBY';
+    return undef if $u eq 'PWON';
+
+    # Main Zone Power
+    return { zone => 'MV', power => 'ON' }      if $u eq 'ZMON';
+    return { zone => 'MV', power => 'STANDBY' } if $u eq 'ZMOFF';
+
+    # Main Zone Volume (ignore MVMAX limit line!)
+    return undef if $u =~ /^MVMAX\b/;
+    if ($u =~ /^MV(\d{2,3})$/) {
+        my $digits = $1;
+        my $vol;
+        if (length($digits) == 3) {
+            my $whole = substr($digits, 0, 2);
+            my $half  = substr($digits, 2, 1);
+            $vol = int("$whole.$half" + 0.5);
+        } else {
+            $vol = int($digits);
+        }
+        $vol = 0 if $vol == 99; # 99 represents -- (minimum/mute) on older AVRs
+        return { zone => 'MV', volume => $vol };
+    }
+
+    # Main Zone Mute
+    return { zone => 'MV', mute => 1 } if $u eq 'MUON';
+    return { zone => 'MV', mute => 0 } if $u eq 'MUOFF';
+
+    # Main Zone Input Source
+    if ($u =~ /^SI([A-Z0-9\/ _-]+)$/) {
+        my $src = $1;
+        $src =~ s/^\s+|\s+$//g;
+        return { zone => 'MV', input => $src } if $src ne '';
+    }
+
+    # Main Zone Surround / Sound Mode
+    if ($u =~ /^MS([A-Z0-9\/ _:+.-]+)$/) {
+        my $mode = $1;
+        $mode =~ s/^\s+|\s+$//g;
+        return { zone => 'MV', surround => $mode } if $mode ne '';
+    }
+
+    # Zone 2 Power, Mute, Volume, and Input Source
+    return { zone => 'Z2', power => 'ON' }      if $u eq 'Z2ON';
+    return { zone => 'Z2', power => 'STANDBY' } if $u eq 'Z2OFF';
+    return { zone => 'Z2', mute => 1 }          if $u eq 'Z2MUON';
+    return { zone => 'Z2', mute => 0 }          if $u eq 'Z2MUOFF';
+
+    if ($u =~ /^Z2(\d{2,3})$/) {
+        my $digits = $1;
+        my $vol;
+        if (length($digits) == 3) {
+            my $whole = substr($digits, 0, 2);
+            my $half  = substr($digits, 2, 1);
+            $vol = int("$whole.$half" + 0.5);
+        } else {
+            $vol = int($digits);
+        }
+        $vol = 0 if $vol == 99;
+        return { zone => 'Z2', volume => $vol };
+    }
+
+    if ($u =~ /^Z2([A-Z0-9\/ _-]+)$/) {
+        my $sub = $1;
+        $sub =~ s/^\s+|\s+$//g;
+        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|FAVORITE|SLP)/) {
+            return { zone => 'Z2', input => $sub };
+        }
+    }
+
+    return undef;
+}
+
+sub _handleTelnetLine {
+    my ($rec, $line) = @_;
+    _debugLog("[TELNET RX] Receiver $rec: '$line'");
+
+    my $parsed = parseTelnetLine($line);
+    return unless $parsed;
+
+    my @target_zones = ($parsed->{zone} eq 'ALL') ? @ZONES : ($parsed->{zone});
+    for my $zone (@target_zones) {
+        my $client = _getClientForReceiverZone($rec, $zone);
+        next unless $client;
+        if ($zone eq 'Z2') {
+            next unless (_getZonePref($rec, 'Z2', 'mac') ||
+                         _getZonePref($rec, 'Z2', 'power_on') ||
+                         _getZonePref($rec, 'Z2', 'play_playlist_on_power'));
+        }
+        my %zone_state = %$parsed;
+        $zone_state{zone} = $zone;
+        _applyMarantzZoneState($rec, $zone, $client, \%zone_state, 'telnet');
+    }
 }
 
 # --------------------------------------------------------------------------
@@ -1347,12 +1969,41 @@ sub _extractFirstXmlTag {
     return undef;
 }
 
+sub _extractVolumeFromXml {
+    my ($content, $zone) = @_;
+    my $raw_vol_text = ($zone eq 'Z2')
+        ? _extractFirstXmlTag($content, qw(Zone2Volume zone2Volume ZoneVolume zoneVolume MasterVolume Volume))
+        : _extractFirstXmlTag($content, qw(MasterVolume MasterVolumeDisp zoneVolume ZoneVolume Volume));
+
+    my $vol_display = _extractXmlTagValue($content, 'VolumeDisplay');
+    my $is_relative = (defined $vol_display && uc($vol_display) eq 'RELATIVE') ? 1 : 0;
+
+    return undef unless defined $raw_vol_text;
+
+    (my $raw = $raw_vol_text) =~ s/^\s+|\s+$//g;
+    my $vol;
+
+    if ($raw eq '--' || $raw eq '--dB' || $raw eq '-- dB') {
+        $vol = 0;
+    } else {
+        (my $clean_raw = $raw) =~ s/[^\d\.\+\-]//g;
+        if ($clean_raw =~ /^-([\d\.]+)$/) {
+            $vol = int(80 - $1 + 0.5);
+        } elsif ($clean_raw =~ /^\+([\d\.]+)$/) {
+            $vol = int(80 + $1 + 0.5);
+        } elsif ($is_relative) {
+            $vol = ($clean_raw =~ /^0(?:\.0+)?$/) ? 80 : ($clean_raw =~ /^([\d\.]+)$/ ? int(80 + $1 + 0.5) : undef);
+        } elsif ($clean_raw =~ /^([\d\.]+)$/) {
+            $vol = int($1 + 0.5);
+        }
+    }
+
+    return $vol;
+}
+
 sub _handleMarantzXmlResponse {
     my ($rec, $content, $zone, $client) = @_;
     return unless $content && $client;
-
-    my $client_name = _clientName($client);
-    my $state_key   = "$rec:$zone";
 
     my $raw_power = ($zone eq 'Z2')
         ? _extractFirstXmlTag($content, qw(Zone2Power zone2Power zonePower Power))
@@ -1365,106 +2016,61 @@ sub _handleMarantzXmlResponse {
     $raw_input = uc($raw_input) if defined $raw_input;
 
     my $raw_surround = _extractFirstXmlTag($content, qw(selectSurround SurroundMode surroundMode));
-    $receiver_surround_state{$state_key} = uc($raw_surround) if defined $raw_surround && $raw_surround ne '';
+    $raw_surround = uc($raw_surround) if defined $raw_surround && $raw_surround ne '';
 
-    my $prev_power  = $receiver_power_state{$state_key}  || 'UNKNOWN';
-    my $prev_source = $receiver_source_state{$state_key} || 'UNKNOWN';
-
-    my $is_standby = 0;
+    my $norm_power;
     if (defined $raw_power) {
         if ($raw_power eq 'STANDBY' || $raw_power eq 'OFF') {
-            $is_standby = 1;
-            $receiver_power_state{$state_key} = 'STANDBY';
-            $zone_is_playing{$state_key}      = 0;
+            $norm_power = 'STANDBY';
         } elsif ($raw_power eq 'ON') {
-            $receiver_power_state{$state_key} = 'ON';
+            $norm_power = 'ON';
         }
     }
 
-    $receiver_source_state{$state_key} = $raw_input if defined $raw_input && $raw_input ne '';
+    my $vol = _extractVolumeFromXml($content, $zone);
 
+    _applyMarantzZoneState($rec, $zone, $client, {
+        power    => $norm_power,
+        input    => $raw_input,
+        surround => $raw_surround,
+        volume   => $vol,
+    }, 'http');
+}
+
+sub _scheduleTelnetFailSafeCheck {
+    my ($rec, $zone, $client) = @_;
+    my $state_key = "$rec:$zone";
+
+    require Slim::Utils::Timers;
+    if (my $old = delete $telnet_fail_safe_timers{$state_key}) {
+        eval { Slim::Utils::Timers::killTimers(undef, $old); };
+    }
+
+    my $cb = sub {
+        delete $telnet_fail_safe_timers{$state_key};
+        _evaluateFailSafeState($rec, $zone, $client, 'telnet', 1);
+    };
+    $telnet_fail_safe_timers{$state_key} = $cb;
+    Slim::Utils::Timers::setTimer(undef, _hiresTime() + 1.5, $cb);
+}
+
+sub _evaluateFailSafeState {
+    my ($rec, $zone, $client, $origin, $immediate, $power_turned_on, $source_switched_to_lyrion) = @_;
+    return unless $client;
+
+    my $state_key         = "$rec:$zone";
+    my $client_name       = _clientName($client);
     my $configured_source = _getZonePref($rec, $zone, 'source');
-    my $source_matches    = 1;
+    my $pwr               = $receiver_power_state{$state_key};
+    my $raw_input         = $receiver_source_state{$state_key};
+    my $is_standby        = (defined $pwr && $pwr eq 'STANDBY') ? 1 : 0;
+
+    my $source_matches = 1;
     if (!$is_standby && defined $raw_input && $raw_input ne '') {
         $source_matches = _isSourceMatch($configured_source, $raw_input);
     }
 
-    # Detect AVR Power-ON transition (STANDBY/OFF -> ON)
-    my $power_turned_on = ($prev_power eq 'STANDBY' && !$is_standby);
-    if ($power_turned_on) {
-        _infoLog("[POWER EVENT] Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON)!");
-        _applyStartupAudioSettings($rec, $zone, 'POWER EVENT', 'bekrachtigen voor Hoofdzone');
-
-        if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
-            if (my $src_cmd = _cleanCmdParam($configured_source)) {
-                my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
-                if ($ip) {
-                    _infoLog("[POWER EVENT] Receiver $rec: Ingangsbron bekrachtigen: $src_cmd");
-                    _sendHttpRequest("http://$ip:$port/goform/formiPhoneAppDirect.xml?$src_cmd");
-                }
-            }
-            _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec AVR Power-On Detected");
-        }
-    }
-
-    # Detect input source switch to Lyrion while already powered on
-    my $source_switched_to_lyrion = (!$is_standby && $prev_source ne 'UNKNOWN' && !_isSourceMatch($configured_source, $prev_source) && $source_matches);
-    if ($source_switched_to_lyrion) {
-        _infoLog("[SOURCE EVENT] Receiver $rec Zone $zone bron gewijzigd naar Lyrion '$configured_source'.");
-        _applyStartupAudioSettings($rec, $zone, 'SOURCE EVENT', 'bekrachtigen voor Lyrion');
-
-        if (_getZonePref($rec, $zone, 'play_playlist_on_power') && !$client->isPlaying()) {
-            _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Source Switched to Lyrion");
-        }
-    }
-
-    _debugLog(sprintf("[XML PARSE] Receiver %d Zone %s: Power='%s' | Source reported='%s' (configured='%s', match=%d)",
-        $rec, $zone, $raw_power // 'N/A', $raw_input // 'N/A', $configured_source // 'N/A', $source_matches));
-
-    # 1. Volume Sync: Marantz -> Lyrion
-    if (_getReceiverPref($rec, 'sync_volume')) {
-        my $raw_vol_text = ($zone eq 'Z2')
-            ? _extractFirstXmlTag($content, qw(Zone2Volume zone2Volume ZoneVolume zoneVolume MasterVolume Volume))
-            : _extractFirstXmlTag($content, qw(MasterVolume MasterVolumeDisp zoneVolume ZoneVolume Volume));
-
-        my $vol_display = _extractXmlTagValue($content, 'VolumeDisplay');
-        my $is_relative = (defined $vol_display && uc($vol_display) eq 'RELATIVE') ? 1 : 0;
-
-        if (defined $raw_vol_text) {
-            (my $raw = $raw_vol_text) =~ s/^\s+|\s+$//g;
-            my $vol;
-
-            if ($raw eq '--' || $raw eq '--dB' || $raw eq '-- dB') {
-                $vol = 0;
-            } else {
-                (my $clean_raw = $raw) =~ s/[^\d\.\+\-]//g;
-                if ($clean_raw =~ /^-([\d\.]+)$/) {
-                    $vol = int(80 - $1 + 0.5);
-                } elsif ($clean_raw =~ /^\+([\d\.]+)$/) {
-                    $vol = int(80 + $1 + 0.5);
-                } elsif ($is_relative) {
-                    $vol = ($clean_raw =~ /^0(?:\.0+)?$/) ? 80 : ($clean_raw =~ /^([\d\.]+)$/ ? int(80 + $1 + 0.5) : undef);
-                } elsif ($clean_raw =~ /^([\d\.]+)$/) {
-                    $vol = int($1 + 0.5);
-                }
-            }
-
-            if (defined $vol) {
-                $vol = 0   if $vol < 0;
-                $vol = 100 if $vol > 100;
-
-                my $current_vol = int($client->volume() || 0);
-                if (abs($vol - $current_vol) >= 1) {
-                    _infoLog("[VOLUME SYNC] Receiver $rec ($vol) -> LMS '$client_name' (was $current_vol). Updating LMS slider.");
-                    _applyLmsVolumeSync($client, $vol, _hiresTime() + 1.5);
-                }
-            }
-        }
-    }
-
-    return unless (defined $raw_power || defined $raw_input);
-
-    # 2. Fail-Safe Auto-Pause on Receiver Power-OFF / Source Change
+    # Fail-Safe Auto-Pause on Receiver Power-OFF / Source Change
     if (_getZonePref($rec, $zone, 'pause_on_off_or_source') && $client->isPlaying()) {
         my $now        = time();
         my $last_start = $last_poweron_time{$state_key} || 0;
@@ -1476,14 +2082,20 @@ sub _handleMarantzXmlResponse {
         }
 
         if ($is_standby || !$source_matches) {
-            $mismatch_counter{$state_key} = ($mismatch_counter{$state_key} || 0) + 1;
+            if ($origin eq 'telnet' && !$immediate) {
+                _debugLog(sprintf("[TELNET FAIL-SAFE] Receiver %d Zone %s mismatch detected. Scheduling 1.5s settle check.", $rec, $zone));
+                _scheduleTelnetFailSafeCheck($rec, $zone, $client);
+                return;
+            }
+
+            $mismatch_counter{$state_key} = $immediate ? 3 : (($mismatch_counter{$state_key} || 0) + 1);
             _debugLog(sprintf("[FAIL-SAFE AUTO-PAUSE] Receiver %d Zone %s mismatch detected (%d/3 checks) | Standby=%d, SourceMatch=%d, Reported='%s', Configured='%s'",
                 $rec, $zone, $mismatch_counter{$state_key}, $is_standby, $source_matches, $raw_input // 'N/A', $configured_source // 'N/A'));
 
             if ($mismatch_counter{$state_key} >= 3) {
                 $mismatch_counter{$state_key} = 0;
                 if ($client->isPlaying()) {
-                    _infoLog("[FAIL-SAFE TRIGGER] Auto-Pausing '$client_name' (Receiver $rec Zone $zone) because AVR is " . ($is_standby ? 'STANDBY' : 'ON') . " and source is '$raw_input' (configured '$configured_source')");
+                    _infoLog("[FAIL-SAFE TRIGGER] Auto-Pausing '$client_name' (Receiver $rec Zone $zone) because AVR is " . ($is_standby ? 'STANDBY' : 'ON') . " and source is '" . ($raw_input // 'N/A') . "' (configured '$configured_source')");
                     $internal_auto_pause{$state_key}  = 1;
                     $zone_awaiting_resume{$state_key} = 1;
                     $zone_is_playing{$state_key}      = 0;
@@ -1499,12 +2111,18 @@ sub _handleMarantzXmlResponse {
         $zone_awaiting_resume{$state_key} = 1;
     }
 
-    # 3. Fail-Safe Auto-Resume on Source Selection
+    # Fail-Safe Auto-Resume on Source Selection
     if (_getZonePref($rec, $zone, 'resume_on_source') && !$client->isPlaying()) {
         my $should_resume = (!$is_standby && $source_matches && ($zone_awaiting_resume{$state_key} || $power_turned_on || $source_switched_to_lyrion));
 
         if ($should_resume) {
-            $match_counter{$state_key} = ($match_counter{$state_key} || 0) + 1;
+            if ($origin eq 'telnet' && !$immediate) {
+                _debugLog(sprintf("[TELNET FAIL-SAFE] Receiver %d Zone %s resume match detected. Scheduling 1.5s settle check.", $rec, $zone));
+                _scheduleTelnetFailSafeCheck($rec, $zone, $client);
+                return;
+            }
+
+            $match_counter{$state_key} = $immediate ? 2 : (($match_counter{$state_key} || 0) + 1);
             _debugLog(sprintf("[FAIL-SAFE AUTO-RESUME] Receiver %d Zone %s match confirmed (%d/2 checks) | Source=%s | AwaitingResume=%d | PwrTurnedOn=%d | SrcSwitched=%d",
                 $rec, $zone, $match_counter{$state_key}, $raw_input // '', $zone_awaiting_resume{$state_key} || 0, $power_turned_on ? 1 : 0, $source_switched_to_lyrion ? 1 : 0));
 
@@ -1526,6 +2144,103 @@ sub _handleMarantzXmlResponse {
             $match_counter{$state_key} = 0;
         }
     }
+}
+
+sub _applyMarantzZoneState {
+    my ($rec, $zone, $client, $state, $origin) = @_;
+    return unless $state && $client;
+
+    $origin ||= 'http';
+    my $client_name = _clientName($client);
+    my $state_key   = "$rec:$zone";
+
+    my $raw_power    = $state->{power};
+    my $raw_input    = $state->{input};
+    my $raw_surround = $state->{surround};
+    $raw_surround = uc($raw_surround) if defined $raw_surround && $raw_surround ne '';
+    $receiver_surround_state{$state_key} = $raw_surround if defined $raw_surround && $raw_surround ne '';
+
+    my $prev_power  = $receiver_power_state{$state_key}  || 'UNKNOWN';
+    my $prev_source = $receiver_source_state{$state_key} || 'UNKNOWN';
+
+    my $is_standby = 0;
+    if (defined $raw_power) {
+        if ($raw_power eq 'STANDBY' || $raw_power eq 'OFF') {
+            $is_standby = 1;
+            $receiver_power_state{$state_key} = 'STANDBY';
+            $zone_is_playing{$state_key}      = 0;
+        } elsif ($raw_power eq 'ON') {
+            $receiver_power_state{$state_key} = 'ON';
+        }
+    } elsif ($prev_power eq 'STANDBY') {
+        $is_standby = 1;
+    }
+
+    $receiver_source_state{$state_key} = uc($raw_input) if defined $raw_input && $raw_input ne '';
+
+    my $effective_input   = $receiver_source_state{$state_key};
+    my $configured_source = _getZonePref($rec, $zone, 'source');
+    my $source_matches    = 1;
+    if (!$is_standby && defined $effective_input && $effective_input ne '') {
+        $source_matches = _isSourceMatch($configured_source, $effective_input);
+    }
+
+    # Detect AVR Power-ON transition (STANDBY/OFF -> ON)
+    my $power_turned_on  = (defined $raw_power && $prev_power eq 'STANDBY' && !$is_standby) ? 1 : 0;
+    my $power_turned_off = (defined $raw_power && $prev_power eq 'ON' && $is_standby) ? 1 : 0;
+
+    if ($power_turned_on) {
+        _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON)!");
+        _applyStartupAudioSettings($rec, $zone, 'POWER EVENT', 'bekrachtigen voor Hoofdzone');
+
+        if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
+            if (my $src_cmd = _cleanCmdParam($configured_source)) {
+                my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
+                if ($ip) {
+                    _infoLog("[POWER EVENT] Receiver $rec: Ingangsbron bekrachtigen: $src_cmd");
+                    _sendHttpRequest("http://$ip:$port/goform/formiPhoneAppDirect.xml?$src_cmd");
+                }
+            }
+            _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec AVR Power-On Detected");
+        }
+    }
+
+    # Re-evaluate adaptive polling cadence immediately when power transitions
+    if ($power_turned_on || $power_turned_off || ($prev_power eq 'UNKNOWN' && defined $raw_power)) {
+        _rescheduleReceiverPoll($rec);
+    }
+
+    # Detect input source switch to Lyrion while already powered on
+    my $source_switched_to_lyrion = (defined $raw_input && $raw_input ne '' && !$is_standby && $prev_source ne 'UNKNOWN' && !_isSourceMatch($configured_source, $prev_source) && $source_matches) ? 1 : 0;
+    if ($source_switched_to_lyrion) {
+        _infoLog("[SOURCE EVENT] ($origin) Receiver $rec Zone $zone bron gewijzigd naar Lyrion '$configured_source'.");
+        _applyStartupAudioSettings($rec, $zone, 'SOURCE EVENT', 'bekrachtigen voor Lyrion');
+
+        if (_getZonePref($rec, $zone, 'play_playlist_on_power') && !$client->isPlaying()) {
+            _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Source Switched to Lyrion");
+        }
+    }
+
+    _debugLog(sprintf("[%s STATE] Receiver %d Zone %s: Power='%s' | Source='%s' (configured='%s', match=%d)",
+        uc($origin), $rec, $zone, $raw_power // ($receiver_power_state{$state_key} || 'N/A'),
+        $effective_input // 'N/A', $configured_source // 'N/A', $source_matches));
+
+    # 1. Volume Sync: Marantz -> Lyrion
+    if (_getReceiverPref($rec, 'sync_volume') && defined $state->{volume}) {
+        my $vol = int($state->{volume});
+        $vol = 0   if $vol < 0;
+        $vol = 100 if $vol > 100;
+
+        my $current_vol = int($client->volume() || 0);
+        if (abs($vol - $current_vol) >= 1) {
+            _infoLog("[VOLUME SYNC] ($origin) Receiver $rec ($vol) -> LMS '$client_name' (was $current_vol). Updating LMS slider.");
+            _applyLmsVolumeSync($client, $vol, _hiresTime() + 1.5);
+        }
+    }
+
+    return unless (defined $raw_power || defined $raw_input);
+
+    _evaluateFailSafeState($rec, $zone, $client, $origin, 0, $power_turned_on, $source_switched_to_lyrion);
 }
 
 sub _isSourceMatch {

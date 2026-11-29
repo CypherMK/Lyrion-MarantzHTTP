@@ -34,7 +34,7 @@ sub _buildPrefNames {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @names, 'r2_enabled' if $rec == 2;
-        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval);
+        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port);
 
         for my $z (@ZONE_KEYS) {
             my @props = qw(mac power_on source);
@@ -573,6 +573,12 @@ sub detectReceiverAjax {
                     else                                                              { $detected_cmd = "MS$surround"; }
                 }
 
+                my $telnet_status = 'disabled';
+                eval {
+                    require Plugins::MarantzHTTP::Plugin;
+                    $telnet_status = Plugins::MarantzHTTP::Plugin::getTelnetStatus($rec_idx);
+                };
+
                 $reply->({
                     success            => 1,
                     receiver           => $rec_idx,
@@ -583,6 +589,7 @@ sub detectReceiverAjax {
                     current_sound_mode => $surround || 'Stereo',
                     detected_cmd       => $detected_cmd,
                     sound_modes        => $sound_modes,
+                    telnet_status      => $telnet_status,
                 });
             },
             sub {
@@ -717,6 +724,35 @@ sub handler {
             $params->{$ip_key}   = _sanitizeIp($params->{$ip_key})     if defined $params->{$ip_key};
             $params->{$port_key} = _sanitizePort($params->{$port_key}) if defined $params->{$port_key};
 
+            my $standby_key = "pref_${rp}standby_poll_interval";
+            if (defined $params->{$standby_key}) {
+                $params->{$standby_key} =~ s/^\s+|\s+$//g;
+                $params->{$standby_key} =~ s/[^0-9]//g;
+                if ($params->{$standby_key} eq '') {
+                    $params->{$standby_key} = '15';
+                } else {
+                    my $val = int($params->{$standby_key});
+                    if ($val > 0) {
+                        $val = 5  if $val < 5;
+                        $val = 60 if $val > 60;
+                    }
+                    $params->{$standby_key} = "$val";
+                }
+            }
+
+            my $tport_key = "pref_${rp}telnet_port";
+            if (defined $params->{$tport_key}) {
+                $params->{$tport_key} =~ s/^\s+|\s+$//g;
+                $params->{$tport_key} =~ s/[^0-9]//g;
+                if ($params->{$tport_key} eq '') {
+                    $params->{$tport_key} = '23';
+                } else {
+                    my $tport = int($params->{$tport_key});
+                    $tport = 23 if $tport < 1 || $tport > 65535;
+                    $params->{$tport_key} = "$tport";
+                }
+            }
+
             for my $z (@ZONE_KEYS) {
                 my $mac_key = "pref_${rp}mac_${z}";
                 if (defined $params->{$mac_key}) {
@@ -739,6 +775,7 @@ sub handler {
     if ($params->{'saveSettings'}) {
         eval {
             require Plugins::MarantzHTTP::Plugin;
+            Plugins::MarantzHTTP::Plugin::syncTelnetConnections();
             Plugins::MarantzHTTP::Plugin::checkAndManagePolling();
             Plugins::MarantzHTTP::Plugin::pollActiveMarantzZones();
         };

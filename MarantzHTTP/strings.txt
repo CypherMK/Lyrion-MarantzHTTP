@@ -890,3 +890,52 @@ PLUGIN_MARANTZHTTP_RECEIVER_2_DISABLED_NOTE
 	FR	L'ampli 2 est actuellement désactivé. Cochez l'option ci-dessus pour ajouter un deuxième ampli.
 	ES	El receptor 2 está actualmente desactivado. Marque la casilla superior para activar el segundo receptor.
 	IT	Il secondo sintoamplificatore è disabilitato. Spunta la casella sopra per attivare un secondo sintoamplificatore.
+
+PLUGIN_MARANTZHTTP_STANDBY_POLL_INTERVAL
+	EN	Standby / idle poll interval (seconds)
+	NL	Stand-by / inactief poll-interval (seconden)
+	DE	Standby- / Leerlauf-Abfrageintervall (Sekunden)
+	FR	Intervalle d'interrogation en veille (secondes)
+	ES	Intervalo de sondeo en espera (segundos)
+	IT	Intervallo di polling in standby (secondi)
+
+PLUGIN_MARANTZHTTP_STANDBY_POLL_INTERVAL_DESC
+	EN	Slows HTTP polling when the receiver is in Standby and idle (5-60s, default 15s; 0 disables adaptive backoff).
+	NL	Vertraagt HTTP-polling wanneer de receiver in stand-by staat en inactief is (5-60s, standaard 15s; 0 schakelt vertraging uit).
+	DE	Verlangsamt das HTTP-Polling im Standby- und Leerlaufbetrieb (5-60s, Standard 15s; 0 deaktiviert die Anpassung).
+	FR	Ralentit l'interrogation HTTP lorsque l'ampli est en veille et inactif (5-60s, défaut 15s ; 0 désactive l'ajustement).
+	ES	Ralentiza el sondeo HTTP cuando el receptor está en espera e inactivo (5-60s, por defecto 15s; 0 desactiva la pausa adaptativa).
+	IT	Rallenta il polling HTTP quando il sintoamplificatore è in standby e inattivo (5-60s, predefinito 15s; 0 disattiva l'adattamento).
+
+PLUGIN_MARANTZHTTP_TELNET_ENABLED
+	EN	Enable Telnet push mode (TCP port 23)
+	NL	Telnet push-modus inschakelen (TCP-poort 23)
+	DE	Telnet-Push-Modus aktivieren (TCP-Port 23)
+	FR	Activer le mode push Telnet (port TCP 23)
+	ES	Habilitar modo push Telnet (puerto TCP 23)
+	IT	Abilita modalità push Telnet (porta TCP 23)
+
+PLUGIN_MARANTZHTTP_TELNET_ENABLED_DESC
+	EN	Optional persistent TCP connection for instant updates when using the AVR dial or remote, with automatic HTTP polling fallback.
+	NL	Optionele persistente TCP-verbinding voor directe updates via de receiver-knop of afstandsbediening, met automatische HTTP-terugval.
+	DE	Optionale dauerhafte TCP-Verbindung für sofortige Updates bei Bedienung am AVR oder per Fernbedienung, mit automatischem HTTP-Fallback.
+	FR	Connexion TCP persistante optionnelle pour des mises à jour instantanées depuis l'ampli ou la télécommande, avec repli HTTP automatique.
+	ES	Conexión TCP persistente opcional para actualizaciones instantáneas desde el receptor o mando, con respaldo HTTP automático.
+	IT	Connessione TCP persistente opzionale per aggiornamenti istantanei dal sintoamplificatore o telecomando, con fallback HTTP automatico.
+
+PLUGIN_MARANTZHTTP_TELNET_PORT
+	EN	Telnet port
+	NL	Telnet-poort
+	DE	Telnet-Port
+	FR	Port Telnet
+	ES	Puerto Telnet
+	IT	Porta Telnet
+
+PLUGIN_MARANTZHTTP_TELNET_PORT_DESC
+	EN	Default: 23 (Denon / Marantz serial-over-IP port)
+	NL	Standaard: 23 (Denon / Marantz serial-over-IP poort)
+	DE	Standard: 23 (Denon / Marantz Serial-over-IP Port)
+	FR	Défaut : 23 (port série sur IP Denon / Marantz)
+	ES	Por defecto: 23 (puerto serie sobre IP Denon / Marantz)
+	IT	Predefinito: 23 (porta serial-over-IP Denon / Marantz)
+
