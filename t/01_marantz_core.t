@@ -78,6 +78,7 @@ our %MOCK_PREFS;
 our @MOCK_CLIENTS;
 our @TIMERS_SCHEDULED;
 our @TIMERS_KILLED;
+our @HTTP_REQUESTS;
 
 BEGIN {
     $INC{'Slim/Plugin/Base.pm'} = __FILE__;
@@ -155,6 +156,18 @@ BEGIN {
     sub playList {
         my ($client) = @_;
         return $client->{queue} || [];
+    }
+
+    $INC{'Slim/Networking/SimpleAsyncHTTP.pm'} = __FILE__;
+    package Slim::Networking::SimpleAsyncHTTP;
+    sub new {
+        my ($cls, $cb, $err_cb, $opts) = @_;
+        return bless { cb => $cb, err_cb => $err_cb, opts => $opts }, $cls;
+    }
+    sub get {
+        my ($self, $url) = @_;
+        push @main::HTTP_REQUESTS, $url;
+        return 1;
     }
 
     $INC{'Plugins/MarantzHTTP/Settings.pm'} = __FILE__;
@@ -416,6 +429,121 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     my $req = Mock::Request->new(client => $solo, cmd => ['pause'], str => 'pause');
     Plugins::MarantzHTTP::Plugin::playbackCallback($req);
     is(Plugins::MarantzHTTP::Plugin::_isReceiverIdleStandby(1), 1, 'Paused player with AVR in STANDBY allows standby polling cadence');
+}
+
+# --------------------------------------------------------------------------
+# 10. Telnet Outbound Command Dispatch & Automatic HTTP Fallback
+# --------------------------------------------------------------------------
+{
+    require Socket;
+    require Fcntl;
+
+    my $read_nonblock = sub {
+        my ($sock) = @_;
+        my $buf = '';
+        while (1) {
+            my $chunk = '';
+            my $n = sysread($sock, $chunk, 4096);
+            last unless defined $n && $n > 0;
+            $buf .= $chunk;
+        }
+        return $buf;
+    };
+
+    socketpair(my $avr_sock, my $plugin_sock, Socket::AF_UNIX(), Socket::SOCK_STREAM(), Socket::PF_UNSPEC())
+        or die "socketpair failed: $!";
+    for my $s ($avr_sock, $plugin_sock) {
+        my $fl = fcntl($s, Fcntl::F_GETFL(), 0);
+        fcntl($s, Fcntl::F_SETFL(), $fl | Fcntl::O_NONBLOCK()) if defined $fl;
+    }
+
+    my $z1_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:11', name => 'LivingRoom', vol => 30);
+    my $z2_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:22', name => 'Kitchen',    vol => 25);
+    @MOCK_CLIENTS = ($z1_client, $z2_client);
+
+    $MOCK_PREFS{ip}                    = '192.168.1.100';
+    $MOCK_PREFS{port}                  = '8080';
+    $MOCK_PREFS{r2_enabled}            = 0;
+    $MOCK_PREFS{mac_z1}                = 'aa:bb:cc:dd:ee:11';
+    $MOCK_PREFS{mac_z2}                = 'aa:bb:cc:dd:ee:22';
+    $MOCK_PREFS{sync_volume}           = 1;
+    $MOCK_PREFS{telnet_enabled}        = 1;
+    $MOCK_PREFS{power_on_z1}           = 1;
+    $MOCK_PREFS{source_z1}             = 'SISAT/CBL';
+    $MOCK_PREFS{power_off_on_idle_z1}  = 1;
+    $MOCK_PREFS{idle_timeout_z1}       = 10;
+
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, $plugin_sock, '192.168.1.100', 23);
+
+    # 10a. _sendCommand uses Telnet when connected (0 HTTP requests)
+    @HTTP_REQUESTS = ();
+    my $t_sm = Plugins::MarantzHTTP::Plugin::_sendCommand('192.168.1.100', '8080', 'MSSTEREO', 'Sound Mode', 1);
+    is($t_sm, 'telnet', '_sendCommand dispatches via Telnet when connected');
+    is($read_nonblock->($avr_sock), "MSSTEREO\r", 'Telnet socket received raw MSSTEREO\\r');
+    is(scalar(@HTTP_REQUESTS), 0, 'No HTTP request sent when Telnet dispatch succeeded');
+
+    # Preserves spaces unencoded over Telnet (unlike HTTP URL encoding)
+    Plugins::MarantzHTTP::Plugin::_sendCommand('192.168.1.100', '8080', 'MSPURE DIRECT', 'Sound Mode', 1);
+    is($read_nonblock->($avr_sock), "MSPURE DIRECT\r", 'Telnet preserves unencoded space in MSPURE DIRECT\\r');
+
+    # 10b. volumeCallback uses Telnet for MV and Z2
+    @HTTP_REQUESTS = ();
+    $z1_client->volume(45);
+    my $vol_req1 = Mock::Request->new(client => $z1_client, cmd => ['mixer', 'volume'], str => 'mixer volume 45');
+    Plugins::MarantzHTTP::Plugin::volumeCallback($vol_req1);
+    is($read_nonblock->($avr_sock), "MV45\r", 'volumeCallback sends MV45\\r over Telnet for Main Zone');
+
+    $z2_client->volume(28);
+    my $vol_req2 = Mock::Request->new(client => $z2_client, cmd => ['mixer', 'volume'], str => 'mixer volume 28');
+    Plugins::MarantzHTTP::Plugin::volumeCallback($vol_req2);
+    is($read_nonblock->($avr_sock), "Z228\r", 'volumeCallback sends Z228\\r over Telnet for Zone 2');
+    is(scalar(@HTTP_REQUESTS), 0, 'volumeCallback emits 0 HTTP requests while Telnet connected');
+
+    # 10c. Rapid volume drag echo guard ignores stale intermediate Telnet echo within 0.8s
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1_client, { volume => 40 }, 'telnet');
+    is($z1_client->volume(), 45, 'Rapid volume drag echo guard prevents backward snap on in-flight MV40');
+
+    # 10d. _sendPowerSourceAndVolume uses Telnet for immediate & scheduled power/source commands
+    @HTTP_REQUESTS    = ();
+    @TIMERS_SCHEDULED = ();
+    Plugins::MarantzHTTP::Plugin::_sendPowerSourceAndVolume(1, '192.168.1.100', '8080', 'ZMON', 'SISAT/CBL', 'MV', undef, $z1_client, 0);
+    is($read_nonblock->($avr_sock), "ZMON\r", 'Power-ON sends ZMON\\r over Telnet');
+    # Fire scheduled source retry timers
+    for my $t (@TIMERS_SCHEDULED) {
+        $t->{sub}->() if $t->{active};
+    }
+    is($read_nonblock->($avr_sock), "SISAT/CBL\rSISAT/CBL\r", 'Scheduled source commands dispatch via Telnet');
+    is(scalar(@HTTP_REQUESTS), 0, 'Startup power/source sequence sends 0 HTTP requests when Telnet connected');
+
+    # 10e. _executeIdlePowerOff uses Telnet when connected
+    @HTTP_REQUESTS = ();
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1_client, { power => 'ON', input => 'SAT/CBL' }, 'telnet');
+    $z1_client->{playing} = 0;
+    $z1_client->{paused}  = 1;
+    Plugins::MarantzHTTP::Plugin::_executeIdlePowerOff(1, 'MV', $z1_client, 10);
+    is($read_nonblock->($avr_sock), "ZMOFF\r", '_executeIdlePowerOff sends ZMOFF\\r over Telnet');
+    is(scalar(@HTTP_REQUESTS), 0, 'Idle auto-standby sends 0 HTTP requests when Telnet connected');
+
+    # 10f. Disabling telnet_enabled falls back to HTTP even if socket exists
+    @HTTP_REQUESTS = ();
+    $MOCK_PREFS{telnet_enabled} = 0;
+    my $t_http = Plugins::MarantzHTTP::Plugin::_sendCommand('192.168.1.100', '8080', 'MSDIRECT', 'Sound Mode', 1);
+    is($t_http, 'http', '_sendCommand uses HTTP when telnet_enabled=0');
+    is($read_nonblock->($avr_sock), '', 'Nothing written to Telnet socket when telnet_enabled=0');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MSDIRECT', 'HTTP fallback URL is properly formatted');
+
+    # 10g. Broken Telnet socket mid-write automatically falls back to HTTP without dropping command
+    @HTTP_REQUESTS = ();
+    $MOCK_PREFS{telnet_enabled} = 1;
+    close($avr_sock); # Force EPIPE on next syswrite
+    $z1_client->volume(51);
+    my $vol_req_fail = Mock::Request->new(client => $z1_client, cmd => ['mixer', 'volume'], str => 'mixer volume 51');
+    Plugins::MarantzHTTP::Plugin::volumeCallback($vol_req_fail);
+    is(scalar(@HTTP_REQUESTS), 1, 'Broken Telnet socket automatically falls back to HTTP for volumeCallback');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MV51', 'Fallback HTTP URL carries exact MV51 command');
+    is(Plugins::MarantzHTTP::Plugin::getTelnetStatus(1), 'reconnecting', 'Telnet status transitions to reconnecting after write error');
+
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
 }
 
 print "1..$test_num\n";

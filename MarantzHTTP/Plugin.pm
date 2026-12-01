@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.2.4';
+our $VERSION = '2.3.0';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -132,6 +132,7 @@ my %syncing_clients;
 my %sync_unlock_timers;
 my %last_marantz_synced_vol;
 my %last_marantz_vol_sync_time;
+my %last_lms_vol_tx;
 
 # Independent state tracking keyed by compound key "$rec:$zone" (e.g. "1:MV", "1:Z2", "2:MV", "2:Z2")
 my %receiver_power_state;     # 'ON' or 'STANDBY'
@@ -290,25 +291,41 @@ sub _buildDirectCommandUrl {
     return "http://$ip:$port/goform/formiPhoneAppDirect.xml?$encoded";
 }
 
-sub _sendCommand {
-    my ($ip, $port, $cmd, $label) = @_;
-    return unless $ip && $cmd;
+sub _sendReceiverCommand {
+    my ($rec, $ip, $port, $cmd, $label, $opts) = @_;
+    $opts ||= {};
     my $cleaned = _cleanCmdParam($cmd);
-    return unless $cleaned ne '';
+    return '' unless $cleaned ne '';
+
+    if (defined($rec) && _isReceiverEnabled($rec) && _getReceiverPref($rec, 'telnet_enabled') && _isTelnetConnected($rec)) {
+        if (_sendTelnetRaw($rec, $cleaned)) {
+            _infoLog("[ACTION OUT] Dispatching $label command via Telnet (Receiver $rec): $cleaned") if $label && !$opts->{quiet_log};
+            return 'telnet';
+        }
+        _debugLog("[ACTION OUT] Telnet dispatch failed for Receiver $rec ($cleaned); falling back to HTTP.");
+    }
+
+    return '' unless $ip;
     my $url = _buildDirectCommandUrl($ip, $port, $cleaned);
-    return unless $url;
-    _infoLog("[ACTION OUT] Dispatching $label command: $cleaned -> $url") if $label;
+    return '' unless $url;
+    _infoLog("[ACTION OUT] Dispatching $label command via HTTP: $cleaned -> $url") if $label && !$opts->{quiet_log};
     _sendHttpRequest($url);
+    return 'http';
+}
+
+sub _sendCommand {
+    my ($ip, $port, $cmd, $label, $rec, $opts) = @_;
+    return _sendReceiverCommand($rec, $ip, $port, $cmd, $label, $opts);
 }
 
 sub _sendSoundModeCommand {
-    my ($ip, $port, $sound_mode_cmd, $zone) = @_;
-    _sendCommand($ip, $port, $sound_mode_cmd, 'Sound Mode');
+    my ($ip, $port, $sound_mode_cmd, $zone, $rec) = @_;
+    return _sendCommand($ip, $port, $sound_mode_cmd, 'Sound Mode', $rec);
 }
 
 sub _sendRoomPresetCommand {
-    my ($ip, $port, $preset_cmd, $zone) = @_;
-    _sendCommand($ip, $port, $preset_cmd, 'Dirac/Audyssey Preset');
+    my ($ip, $port, $preset_cmd, $zone, $rec) = @_;
+    return _sendCommand($ip, $port, $preset_cmd, 'Dirac/Audyssey Preset', $rec);
 }
 
 sub _applyStartupAudioSettings {
@@ -323,7 +340,7 @@ sub _applyStartupAudioSettings {
         my $sm_cmd = _formatSoundModeCmd(_getZonePref($rec, $zone, 'sound_mode'));
         if ($sm_cmd) {
             _infoLog("[$event_tag] Receiver $rec: Geluidsmodus $context_verb: $sm_cmd");
-            _sendSoundModeCommand($ip, $port, $sm_cmd, $zone);
+            _sendSoundModeCommand($ip, $port, $sm_cmd, $zone, $rec);
         }
     }
 
@@ -331,7 +348,7 @@ sub _applyStartupAudioSettings {
         my $rp_cmd = _formatRoomPresetCmd(_getZonePref($rec, $zone, 'room_preset'));
         if ($rp_cmd) {
             _infoLog("[$event_tag] Receiver $rec: Dirac/Audyssey preset $context_verb: $rp_cmd");
-            _sendRoomPresetCommand($ip, $port, $rp_cmd, $zone);
+            _sendRoomPresetCommand($ip, $port, $rp_cmd, $zone, $rec);
         }
     }
 }
@@ -566,12 +583,10 @@ sub _executeIdlePowerOff {
     }
 
     my $power_off_cmd = ($zone eq 'Z2') ? 'Z2OFF' : 'ZMOFF';
-    my $url_power_off = _buildDirectCommandUrl($ip, $port, $power_off_cmd);
+    my $transport = _sendReceiverCommand($rec, $ip, $port, $power_off_cmd, 'Idle Auto-Standby', { quiet_log => 1 }) || 'http';
 
-    _infoLog(sprintf("[AUTO-STANDBY TRIGGER] Inactivity timeout (%d min) reached for '%s'. Powering OFF Receiver %d Zone %s (Command: %s). Other Zone (%s) state: %s (playing=%d).",
-        $timeout_min, $client_name, $rec, $zone, $power_off_cmd, $other_zone, $other_zone_power, $other_zone_playing));
-
-    _sendHttpRequest($url_power_off);
+    _infoLog(sprintf("[AUTO-STANDBY TRIGGER] Inactivity timeout (%d min) reached for '%s'. Powering OFF Receiver %d Zone %s (Command: %s via %s). Other Zone (%s) state: %s (playing=%d).",
+        $timeout_min, $client_name, $rec, $zone, $power_off_cmd, uc($transport), $other_zone, $other_zone_power, $other_zone_playing));
 
     $receiver_power_state{$state_key} = 'STANDBY';
     $zone_is_playing{$state_key}      = 0;
@@ -894,30 +909,28 @@ sub _sendPowerSourceAndVolume {
 
     # 1. Power ON command
     if (my $cleaned_power = _cleanCmdParam($power_cmd)) {
-        my $url_power = _buildDirectCommandUrl($ip, $port, $cleaned_power);
-        _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-ON command: $cleaned_power -> $url_power");
-        _sendHttpRequest($url_power) if $url_power;
+        _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-ON command: $cleaned_power");
+        _sendReceiverCommand($rec, $ip, $port, $cleaned_power, 'Power On');
     }
 
     # 2. Source Switch command: ALWAYS send!
     if (my $cleaned_source = _cleanCmdParam($source_cmd)) {
-        my $url_source = _buildDirectCommandUrl($ip, $port, $cleaned_source);
-        if ($url_source && $is_already_on) {
-            _debugLog("[ACTION OUT] Receiver $rec already ON. Dispatching Source Switch immediately: $cleaned_source -> $url_source");
-            _sendHttpRequest($url_source);
+        if ($is_already_on) {
+            _debugLog("[ACTION OUT] Receiver $rec already ON. Dispatching Source Switch immediately: $cleaned_source");
+            _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
             _scheduleZoneTimer($state_key, $now + 0.8, sub {
-                _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch: $cleaned_source -> $url_source");
-                _sendHttpRequest($url_source);
+                _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch: $cleaned_source");
+                _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
             });
-        } elsif ($url_source) {
+        } else {
             _debugLog("[ACTION OUT] Receiver $rec waking from standby. Scheduling Source Switch: $cleaned_source (+1.2s and +3.2s retry)");
             _scheduleZoneTimer($state_key, $now + 1.2, sub {
-                _debugLog("[ACTION OUT] Receiver $rec: Dispatching Source Switch command: $cleaned_source -> $url_source");
-                _sendHttpRequest($url_source);
+                _debugLog("[ACTION OUT] Receiver $rec: Dispatching Source Switch command: $cleaned_source");
+                _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
             });
             _scheduleZoneTimer($state_key, $now + 3.2, sub {
-                _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch after power-up: $cleaned_source -> $url_source");
-                _sendHttpRequest($url_source);
+                _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch after power-up: $cleaned_source");
+                _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
             });
             $max_audio_setup_delay = 1.2 if $max_audio_setup_delay < 1.2;
         }
@@ -930,7 +943,7 @@ sub _sendPowerSourceAndVolume {
             _debugLog("[ACTION OUT] Receiver $rec: Scheduling initial power-on Sound Mode command: $sound_mode_cmd (+1500ms delay)");
             _scheduleZoneTimer($state_key, $now + 1.5, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Executing delayed Sound Mode command on power-on: $sound_mode_cmd");
-                _sendSoundModeCommand($ip, $port, $sound_mode_cmd, $zone);
+                _sendSoundModeCommand($ip, $port, $sound_mode_cmd, $zone, $rec);
             });
             $max_audio_setup_delay = 1.5 if $max_audio_setup_delay < 1.5;
         }
@@ -940,7 +953,7 @@ sub _sendPowerSourceAndVolume {
             _debugLog("[ACTION OUT] Receiver $rec: Scheduling initial power-on Dirac/Audyssey Preset command: $room_preset_cmd (+1800ms delay)");
             _scheduleZoneTimer($state_key, $now + 1.8, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Executing delayed Dirac/Audyssey Preset command on power-on: $room_preset_cmd");
-                _sendRoomPresetCommand($ip, $port, $room_preset_cmd, $zone);
+                _sendRoomPresetCommand($ip, $port, $room_preset_cmd, $zone, $rec);
             });
             $max_audio_setup_delay = 1.8 if $max_audio_setup_delay < 1.8;
         }
@@ -952,12 +965,11 @@ sub _sendPowerSourceAndVolume {
         $vol = 0  if $vol < 0;
         $vol = 98 if $vol > 98;
         my $vol_cmd = ($zone eq 'Z2' ? 'Z2' : 'MV') . sprintf("%02d", $vol);
-        my $url_vol = _buildDirectCommandUrl($ip, $port, $vol_cmd);
 
         _debugLog("[ACTION OUT] Receiver $rec: Scheduling Power-On Volume: $vol_cmd (+2100ms delay)");
         _scheduleZoneTimer($state_key, $now + 2.1, sub {
-            _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-On Volume command: $vol_cmd -> $url_vol");
-            _sendHttpRequest($url_vol) if $url_vol;
+            _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-On Volume command: $vol_cmd");
+            _sendReceiverCommand($rec, $ip, $port, $vol_cmd, 'Power-On Volume');
             _applyLmsVolumeSync($client, $vol, $now + 3.6, "[MIXER SYNC] Aligning LMS mixer volume to $vol for client");
         });
         $max_audio_setup_delay = 2.1 if $max_audio_setup_delay < 2.1;
@@ -1280,10 +1292,12 @@ sub volumeCallback {
     }
 
     my $vol_formatted = sprintf("%02d", $volume);
-    my $url = _buildDirectCommandUrl($ip, $port, "$zone$vol_formatted");
-    return unless $url;
-    _infoLog("[VOLUME OUT] LMS '$client_name' ($volume) -> Receiver $rec (Zone $zone): $url");
-    _sendHttpRequest($url);
+    my $vol_cmd       = "$zone$vol_formatted";
+    $last_lms_vol_tx{"$rec:$zone"} = { vol => $volume, time => _hiresTime() };
+
+    my $transport = _sendReceiverCommand($rec, $ip, $port, $vol_cmd, 'Volume Sync', { quiet_log => 1 });
+    return unless $transport;
+    _infoLog("[VOLUME OUT] LMS '$client_name' ($volume) -> Receiver $rec (Zone $zone) via " . uc($transport) . ": $vol_cmd");
 }
 
 # --------------------------------------------------------------------------
@@ -1861,16 +1875,54 @@ sub _scheduleTelnetReconnect {
     Slim::Utils::Timers::setTimer(undef, _hiresTime() + $delay, $cb);
 }
 
+sub _setTelnetTestConnection {
+    my ($rec, $sock, $ip, $port, $extra) = @_;
+    $rec ||= 1;
+    if ($sock) {
+        $telnet_state{$rec} = {
+            sock           => $sock,
+            ip             => $ip || '192.168.1.100',
+            port           => $port || 23,
+            connected      => 1,
+            connecting     => 0,
+            buffer         => '',
+            backoff        => 5,
+            last_rx_time   => time(),
+            last_tx_time   => 0,
+            keepalive_sent => 0,
+            %{ $extra || {} },
+        };
+    } else {
+        delete $telnet_state{$rec};
+    }
+}
+
+sub _getTelnetTestState {
+    my $rec = shift || 1;
+    return $telnet_state{$rec};
+}
+
 sub _sendTelnetRaw {
     my ($rec, $cmd) = @_;
-    return 0 unless $cmd;
+    return 0 unless defined $cmd && $cmd ne '';
     my $st = $telnet_state{$rec};
     return 0 unless $st && $st->{connected} && $st->{sock};
 
     my $payload = "$cmd\r";
+    require Errno;
+    local $SIG{PIPE} = 'IGNORE';
     my $written = eval { syswrite($st->{sock}, $payload) };
     if (!defined $written) {
+        if ($!{EAGAIN} || $!{EWOULDBLOCK}) {
+            _warnLog("[TELNET] Receiver $rec: Socket write buffer full for '$cmd'. Falling back to HTTP.");
+            return 0;
+        }
         _handleTelnetDisconnect($rec, "Write error: $!");
+        return 0;
+    }
+    if ($written < length($payload)) {
+        _warnLog("[TELNET] Receiver $rec: Partial Telnet write ($written/" . length($payload) . " bytes) for '$cmd'. Closing Telnet and falling back to HTTP.");
+        _handleTelnetDisconnect($rec, 'Partial write');
         return 0;
     }
     $st->{last_tx_time} = time();
@@ -2288,7 +2340,7 @@ sub _applyMarantzZoneState {
                     my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
                     if ($ip) {
                         _infoLog("[POWER EVENT] Receiver $rec: Ingangsbron bekrachtigen: $src_cmd");
-                        _sendCommand($ip, $port, $src_cmd, 'Source Switch');
+                        _sendCommand($ip, $port, $src_cmd, 'Source Switch', $rec);
                     }
                 }
             }
@@ -2332,10 +2384,15 @@ sub _applyMarantzZoneState {
         $vol = 0  if $vol < 0;
         $vol = 98 if $vol > 98;
 
-        my $current_vol = int($client->volume() || 0);
-        if (abs($vol - $current_vol) >= 1) {
-            _infoLog("[VOLUME SYNC] ($origin) Receiver $rec ($vol) -> LMS '$client_name' (was $current_vol). Updating LMS slider.");
-            _applyLmsVolumeSync($client, $vol, _hiresTime() + 1.5);
+        my $tx = $last_lms_vol_tx{$state_key};
+        if ($origin eq 'telnet' && $tx && ($now_hires - ($tx->{time} || 0)) < 0.8 && $vol != $tx->{vol}) {
+            _debugLog("[VOLUME SYNC] ($origin) Receiver $rec Zone $zone ignoring transient in-flight echo ($vol) within 0.8s of LMS slider move ($tx->{vol}).");
+        } else {
+            my $current_vol = int($client->volume() || 0);
+            if (abs($vol - $current_vol) >= 1) {
+                _infoLog("[VOLUME SYNC] ($origin) Receiver $rec ($vol) -> LMS '$client_name' (was $current_vol). Updating LMS slider.");
+                _applyLmsVolumeSync($client, $vol, $now_hires + 1.5);
+            }
         }
     }
 

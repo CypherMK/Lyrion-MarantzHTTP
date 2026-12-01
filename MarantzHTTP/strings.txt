@@ -916,12 +916,12 @@ PLUGIN_MARANTZHTTP_TELNET_ENABLED
 	IT	Abilita modalità push Telnet (porta TCP 23)
 
 PLUGIN_MARANTZHTTP_TELNET_ENABLED_DESC
-	EN	Optional persistent TCP connection for instant updates when using the AVR dial or remote, with automatic HTTP polling fallback.
-	NL	Optionele persistente TCP-verbinding voor directe updates via de receiver-knop of afstandsbediening, met automatische HTTP-terugval.
-	DE	Optionale dauerhafte TCP-Verbindung für sofortige Updates bei Bedienung am AVR oder per Fernbedienung, mit automatischem HTTP-Fallback.
-	FR	Connexion TCP persistante optionnelle pour des mises à jour instantanées depuis l'ampli ou la télécommande, avec repli HTTP automatique.
-	ES	Conexión TCP persistente opcional para actualizaciones instantáneas desde el receptor o mando, con respaldo HTTP automático.
-	IT	Connessione TCP persistente opzionale per aggiornamenti istantanei dal sintoamplificatore o telecomando, con fallback HTTP automatico.
+	EN	Optional persistent TCP connection for instant AVR updates and low-latency command dispatch, with automatic HTTP fallback.
+	NL	Optionele persistente TCP-verbinding voor directe AVR-updates en snelle commando-verzending, met automatische HTTP-terugval.
+	DE	Optionale dauerhafte TCP-Verbindung für sofortige AVR-Updates und verzögerungsarme Befehlsübertragung, mit automatischem HTTP-Fallback.
+	FR	Connexion TCP persistante optionnelle pour des mises à jour AVR instantanées et l'envoi rapide des commandes, avec repli HTTP automatique.
+	ES	Conexión TCP persistente opcional para actualizaciones AVR instantáneas y envío rápido de comandos, con respaldo HTTP automático.
+	IT	Connessione TCP persistente opzionale per aggiornamenti AVR istantanei e invio rapido dei comandi, con fallback HTTP automatico.
 
 PLUGIN_MARANTZHTTP_TELNET_PORT
 	EN	Telnet port
