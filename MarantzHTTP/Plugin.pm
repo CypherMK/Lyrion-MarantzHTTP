@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.2.3';
+our $VERSION = '2.2.4';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -224,6 +224,7 @@ sub _getTargetIp {
     $ip =~ s/^\s+|\s+$//g;
     $ip =~ s{^https?://}{}i;
     $ip =~ s{/.*$}{};
+    $ip =~ s{:[0-9]+$}{};
     return $ip;
 }
 
@@ -483,7 +484,7 @@ sub _scheduleIdlePowerOff {
         return;
     }
 
-    if ($internal_auto_pause{$state_key}) {
+    if ($internal_auto_pause{$state_key} || $zone_awaiting_resume{$state_key}) {
         _debugLog("[IDLE TIMER] Receiver $rec Zone $zone: Internal fail-safe auto-pause in progress. Skipping idle timer.");
         return;
     }
@@ -695,10 +696,15 @@ sub playTriggerCallback {
 
     my $state_key = "$rec:$zone";
 
+    my @p_vals = map { $request->getParam($_) } qw(_p0 _p1 _p2);
+    my $is_explicit_pause = (grep({ defined $_ && $_ eq '1' } @p_vals) || $req_str =~ /\bpause\s+1\b/i);
+
     if ($internal_auto_pause{$state_key}) {
-        delete $internal_auto_pause{$state_key};
-        _debugLog("[EVENT IN] playTriggerCallback ignored for '$client_name': internal fail-safe auto-pause in progress");
-        return;
+        if ($is_explicit_pause || $request->isCommand([['pause']])) {
+            delete $internal_auto_pause{$state_key};
+            _debugLog("[EVENT IN] playTriggerCallback handled internal fail-safe auto-pause for '$client_name'");
+            return;
+        }
     }
 
     if ($request->isCommand([['stop']]) ||
@@ -710,8 +716,6 @@ sub playTriggerCallback {
         return;
     }
 
-    my @p_vals = map { $request->getParam($_) } qw(_p0 _p1 _p2);
-    my $is_explicit_pause = (grep({ defined $_ && $_ eq '1' } @p_vals) || $req_str =~ /\bpause\s+1\b/i);
     if ($is_explicit_pause) {
         _debugLog("[EVENT IN] playTriggerCallback ignored for '$client_name': explicit pause command ('$req_str')");
         _scheduleIdlePowerOff($rec, $zone, $client, "Explicit Pause Command");
@@ -2172,6 +2176,12 @@ sub _evaluateFailSafeState {
                     $internal_auto_pause{$state_key}  = 1;
                     $zone_awaiting_resume{$state_key} = 1;
                     $zone_is_playing{$state_key}      = 0;
+                    eval {
+                        require Slim::Utils::Timers;
+                        Slim::Utils::Timers::setTimer(undef, _hiresTime() + 3.0, sub {
+                            delete $internal_auto_pause{$state_key};
+                        });
+                    };
                     $client->execute(['pause', 1]);
                 }
             }
@@ -2180,7 +2190,8 @@ sub _evaluateFailSafeState {
         }
     }
 
-    if (($is_standby || !$source_matches) && !$client->isPlaying()) {
+    # Only arm awaiting_resume if zone was actively playing before standby/source switch
+    if (($is_standby || !$source_matches) && $zone_is_playing{$state_key}) {
         $zone_awaiting_resume{$state_key} = 1;
     }
 

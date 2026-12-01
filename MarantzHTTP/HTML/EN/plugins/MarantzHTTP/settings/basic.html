@@ -368,7 +368,7 @@
                         <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_ROOM_PRESET_MANUALLY" | string %]</option>
                     </select>
                     <span id="room_preset_[% ui_prefix %]_custom_wrap" style="display: none; align-items: center;">
-                        <input type="text" class="stdedit" id="room_preset_[% ui_prefix %]_custom" value="[% prefs.$p_rp %]" placeholder="Bijv. SPPR 1 of PSDIRAC 1" style="width: 180px;">
+                        <input type="text" class="stdedit" id="room_preset_[% ui_prefix %]_custom" value="[% prefs.$p_rp %]" placeholder="[% 'PLUGIN_MARANTZHTTP_ROOM_PRESET_PLACEHOLDER' | string %]" style="width: 180px;">
                         <input type="button" class="stdbtn" onclick="cancelCustomRoomPreset('[% ui_prefix %]', '[% p_rp %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
                     </span>
                 </div>
@@ -431,7 +431,7 @@
                         <option value="__CUSTOM__">[% "PLUGIN_MARANTZHTTP_ENTER_DYNAMIC_MANUALLY" | string %]</option>
                     </select>
                     <span id="dynamic_playlist_[% ui_prefix %]_custom_wrap" style="display: none; align-items: center;">
-                        <input type="text" class="stdedit" id="dynamic_playlist_[% ui_prefix %]_custom" placeholder="Bijv. topliedjes" style="width: 220px;">
+                        <input type="text" class="stdedit" id="dynamic_playlist_[% ui_prefix %]_custom" placeholder="[% 'PLUGIN_MARANTZHTTP_DYNAMIC_PL_PLACEHOLDER' | string %]" style="width: 220px;">
                         <input type="button" class="stdbtn" onclick="cancelCustomDynamicPl('[% ui_prefix %]', '[% p_dpl %]')" value="[% 'PLUGIN_MARANTZHTTP_CHOOSE_FROM_LIST' | string %]" style="margin-left: 5px;">
                     </span>
                     <input type="button" class="stdbtn" onclick="refreshDynamicPlaylists(this)" value="[% 'PLUGIN_MARANTZHTTP_UPDATE_DYNAMIC_PLAYLISTS' | string %]" style="cursor: pointer; padding: 2px 8px;">
@@ -862,7 +862,7 @@
                         badge.style.display = 'inline-block';
                         badge.style.color = '#15803d';
                         var telnetNote = (data.telnet_status && data.telnet_status !== 'disabled') ? ' | Telnet: ' + data.telnet_status : '';
-                        badge.innerText = '✓ ' + (data.model || 'Receiver ' + recIdx) + ' gedetecteerd (Actieve modus: ' + (data.current_sound_mode || 'STEREO') + telnetNote + ')';
+                        badge.innerText = '✓ ' + (data.model || 'Receiver ' + recIdx) + ' ' + "[% 'PLUGIN_MARANTZHTTP_RECEIVER_DETECTED' | string %] " + (data.current_sound_mode || 'STEREO') + ')' + telnetNote;
                     }
                     var uiSuffix = (recIdx === 2) ? 'r2_z1' : 'z1';
                     var smSelect = document.getElementById('sound_mode_' + uiSuffix);
@@ -889,7 +889,7 @@
                         if (curVal && !foundDetected) {
                             var extraOpt = document.createElement('option');
                             extraOpt.value = curVal;
-                            extraOpt.text = curVal + ' (Gedetecteerd)';
+                            extraOpt.text = curVal + ' ([% "PLUGIN_MARANTZHTTP_DETECTED_SUFFIX" | string %])';
                             extraOpt.selected = true;
                             smSelect.appendChild(extraOpt);
                         }
@@ -990,16 +990,19 @@
     <!-- TAB 2: RECEIVER 2 (SECONDARY - INDEPENDENT) -->
     <div id="tab_panel_r2" class="marantz-tab-panel" style="display: none;">
         <fieldset class="marantz-group">
-            <legend>[% "PLUGIN_MARANTZHTTP_TAB_RECEIVER_2" | string %] - Activatie</legend>
+            <legend>[% "PLUGIN_MARANTZHTTP_RECEIVER_2_ACTIVATION" | string %]</legend>
             <div class="marantz-row">
                 <label class="marantz-label" for="r2_enabled" style="font-weight: bold; color: #0369a1;">[% "PLUGIN_MARANTZHTTP_RECEIVER_2_ENABLE" | string %]</label>
                 <div class="marantz-info-col">
                     <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_RECEIVER_2_ENABLE_DESC' | string %]">i</span>
                 </div>
                 <div class="marantz-control">
-                    <input name="pref_r2_enabled" id="r2_enabled" value="1" type="checkbox" [% IF prefs.pref_r2_enabled %] checked [% END %] onchange="var el = document.getElementById('r2_settings_area'); if (el) el.style.opacity = this.checked ? '1' : '0.6';">
+                    <input name="pref_r2_enabled" id="r2_enabled" value="1" type="checkbox" [% IF prefs.pref_r2_enabled %] checked [% END %] onchange="var el = document.getElementById('r2_settings_area'); if (el) el.style.opacity = this.checked ? '1' : '0.6'; var note = document.getElementById('r2_disabled_note'); if (note) note.style.display = this.checked ? 'none' : 'block';">
                     <span style="margin-left: 8px; color: #64748b; font-size: 11px;">[% "PLUGIN_MARANTZHTTP_RECEIVER_2_ENABLE_DESC" | string %]</span>
                 </div>
+            </div>
+            <div id="r2_disabled_note" style="margin-top: 6px; padding: 6px 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; color: #475569; font-size: 11px; [% IF prefs.pref_r2_enabled %]display: none;[% END %]">
+                [% "PLUGIN_MARANTZHTTP_RECEIVER_2_DISABLED_NOTE" | string %]
             </div>
         </fieldset>
 

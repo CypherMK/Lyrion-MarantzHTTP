@@ -57,7 +57,7 @@ sub prefs {
 sub getDefaultSourcesZ1 {
     return [
         { value => 'SISAT/CBL',       name => 'CBL/SAT' },
-        { value => 'SIMEDIA_PLAYER',  name => 'Media Player' },
+        { value => 'SIMPLAY',         name => 'Media Player' },
         { value => 'SICD',            name => 'CD' },
         { value => 'SIAUX1',          name => 'AUX 1' },
         { value => 'SIAUX2',          name => 'AUX 2' },
@@ -79,31 +79,31 @@ sub getDefaultSourcesZ1 {
 # Supported sound modes on Marantz AVR (matching receiver capabilities)
 sub getDefaultSoundModesZ1 {
     return [
-        { value => 'MSSTEREO',        name => 'Stereo',         desc => 'Stereo 2-kanaals weergave (met subwoofer/bass management)' },
-        { value => 'MSDIRECT',        name => 'Direct',         desc => 'Directe pure weergave (kortste signaalpad)' },
-        { value => 'MSPURE DIRECT',   name => 'Pure Direct',    desc => 'Pure Direct (maximale geluidskwaliteit, display uit)' },
-        { value => 'MSMCH STEREO',    name => 'Multi Ch Stereo', desc => 'Multi Channel / All Channel Stereo (over alle speakers)' },
-        { value => 'MSDOLBY DIGITAL', name => 'Dolby Surround', desc => 'Dolby Surround upmixing' },
-        { value => 'MSDTS SURROUND',  name => 'DTS Neural:X',   desc => 'DTS Neural:X meerkanaals upmixing' },
-        { value => 'MSVIRTUAL',       name => 'Virtual',        desc => 'Virtuele surroundweergave' },
+        { value => 'MSSTEREO',        name => 'Stereo',          desc => 'Stereo 2-channel playback (with subwoofer/bass management)' },
+        { value => 'MSDIRECT',        name => 'Direct',          desc => 'Direct pure playback (shortest signal path)' },
+        { value => 'MSPURE DIRECT',   name => 'Pure Direct',     desc => 'Pure Direct (maximum sound quality, display off)' },
+        { value => 'MSMCH STEREO',    name => 'Multi Ch Stereo', desc => 'Multi Channel / All Channel Stereo (all speakers)' },
+        { value => 'MSDOLBY DIGITAL', name => 'Dolby Surround',  desc => 'Dolby Surround upmixing' },
+        { value => 'MSDTS SURROUND',  name => 'DTS Neural:X',    desc => 'DTS Neural:X multi-channel upmixing' },
+        { value => 'MSVIRTUAL',       name => 'Virtual',         desc => 'Virtual surround playback' },
     ];
 }
 
 # Supported Dirac Live & Audyssey room calibration presets on Marantz/Denon AVR
 sub getDefaultRoomPresetsZ1 {
     return [
-        { value => 'SPPR 1',            name => 'Speaker Preset 1',          desc => 'Speaker Preset 1 (standaard Audyssey of Dirac Slot 1 kalibratie)' },
-        { value => 'SPPR 2',            name => 'Speaker Preset 2',          desc => 'Speaker Preset 2 (Dirac Slot 2 of alternatieve configuratie)' },
-        { value => 'PSDIRAC 1',         name => 'Dirac Live - Slot 1',       desc => 'Activeert Dirac Live filter slot 1' },
-        { value => 'PSDIRAC 2',         name => 'Dirac Live - Slot 2',       desc => 'Activeert Dirac Live filter slot 2' },
-        { value => 'PSDIRAC 3',         name => 'Dirac Live - Slot 3',       desc => 'Activeert Dirac Live filter slot 3' },
-        { value => 'PSDIRAC OFF',       name => 'Dirac Live - Uit',          desc => 'Schakelt Dirac Live filter uit' },
-        { value => 'PSMULTEQ:AUDYSSEY', name => 'Audyssey - Reference',      desc => 'Audyssey MultEQ Reference doelcurve' },
-        { value => 'PSMULTEQ:FLAT',     name => 'Audyssey - Flat',           desc => 'Audyssey Flat doelcurve' },
-        { value => 'PSMULTEQ:BYP.LR',   name => 'Audyssey - L/R Bypass',     desc => 'Audyssey MultEQ actief met bypass voor Front L/R' },
-        { value => 'PSMULTEQ:OFF',      name => 'Audyssey - Uit',            desc => 'Schakelt Audyssey MultEQ correctie uit' },
-        { value => 'PSDYNEQ ON',        name => 'Audyssey Dynamic EQ - Aan', desc => 'Activeert Audyssey Dynamic EQ' },
-        { value => 'PSDYNEQ OFF',       name => 'Audyssey Dynamic EQ - Uit', desc => 'Schakelt Audyssey Dynamic EQ uit' },
+        { value => 'SPPR 1',            name => 'Speaker Preset 1',         desc => 'Speaker Preset 1 (default Audyssey or Dirac Slot 1 calibration)' },
+        { value => 'SPPR 2',            name => 'Speaker Preset 2',         desc => 'Speaker Preset 2 (Dirac Slot 2 or alternative configuration)' },
+        { value => 'PSDIRAC 1',         name => 'Dirac Live - Slot 1',      desc => 'Activates Dirac Live filter slot 1' },
+        { value => 'PSDIRAC 2',         name => 'Dirac Live - Slot 2',      desc => 'Activates Dirac Live filter slot 2' },
+        { value => 'PSDIRAC 3',         name => 'Dirac Live - Slot 3',      desc => 'Activates Dirac Live filter slot 3' },
+        { value => 'PSDIRAC OFF',       name => 'Dirac Live - Off',         desc => 'Disables Dirac Live filter' },
+        { value => 'PSMULTEQ:AUDYSSEY', name => 'Audyssey - Reference',     desc => 'Audyssey MultEQ Reference target curve' },
+        { value => 'PSMULTEQ:FLAT',     name => 'Audyssey - Flat',          desc => 'Audyssey Flat target curve' },
+        { value => 'PSMULTEQ:BYP.LR',   name => 'Audyssey - L/R Bypass',    desc => 'Audyssey MultEQ active with Front L/R bypass' },
+        { value => 'PSMULTEQ:OFF',      name => 'Audyssey - Off',           desc => 'Disables Audyssey MultEQ room correction' },
+        { value => 'PSDYNEQ ON',        name => 'Audyssey Dynamic EQ - On', desc => 'Enables Audyssey Dynamic EQ' },
+        { value => 'PSDYNEQ OFF',       name => 'Audyssey Dynamic EQ - Off',desc => 'Disables Audyssey Dynamic EQ' },
     ];
 }
 
@@ -112,7 +112,7 @@ sub getDefaultSourcesZ2 {
         { value => 'Z2NET',          name => 'HEOS / Network' },
         { value => 'Z2SERVER',       name => 'Media Server' },
         { value => 'Z2SAT/CBL',      name => 'CBL/SAT' },
-        { value => 'Z2MEDIA_PLAYER', name => 'Media Player' },
+        { value => 'Z2MPLAY',        name => 'Media Player' },
         { value => 'Z2CD',           name => 'CD' },
         { value => 'Z2AUX1',         name => 'AUX 1' },
         { value => 'Z2AUX2',         name => 'AUX 2' },
@@ -418,11 +418,10 @@ sub getAvailableDynamicPlaylists {
     # 5. Fallback presets
     if (scalar(keys %dynamic_playlists) == 0) {
         for my $p (
-            { id => 'dplccustom_topliedjes', title => 'Topliedjes (dplccustom_topliedjes)' },
-            { id => 'randomtracks',           title => 'Willekeurige nummers (Random Tracks)' },
-            { id => 'toprated',               title => 'Hoogst gewaardeerd (Top Rated)' },
-            { id => 'forgottenfavorites',     title => 'Vergeten favorieten (Forgotten Favorites)' },
-            { id => 'unplayedtracks',         title => 'Nog niet afgespeeld (Unplayed Tracks)' },
+            { id => 'randomtracks',           title => 'Random Tracks (randomtracks)' },
+            { id => 'toprated',               title => 'Top Rated (toprated)' },
+            { id => 'forgottenfavorites',     title => 'Forgotten Favorites (forgottenfavorites)' },
+            { id => 'unplayedtracks',         title => 'Unplayed Tracks (unplayedtracks)' },
         ) {
             $dynamic_playlists{_cleanDynamicId($p->{id}) || lc($p->{id})} = $p;
         }
@@ -476,6 +475,7 @@ sub _sanitizeIp {
     $ip =~ s/^\s+|\s+$//g;
     $ip =~ s{^https?://}{}i;
     $ip =~ s{/.*$}{};
+    $ip =~ s{:[0-9]+$}{};
     return $ip;
 }
 
@@ -532,7 +532,7 @@ sub detectReceiverAjax {
         return $reply->({
             success     => 0,
             receiver    => $rec_idx,
-            error       => "Geen IP-adres geconfigureerd voor Receiver $rec_idx in instellingen",
+            error       => "Receiver $rec_idx IP address is not configured",
             sound_modes => $sound_modes,
         });
     }
@@ -597,7 +597,7 @@ sub detectReceiverAjax {
                 $reply->({
                     success     => 0,
                     receiver    => $rec_idx,
-                    error       => $err || "Verbinding time-out of Receiver $rec_idx onbereikbaar op $ip:$port",
+                    error       => $err || "Connection timed out or Receiver $rec_idx unreachable at $ip:$port",
                     ip          => $ip,
                     port        => $port,
                     sound_modes => $sound_modes,
@@ -612,7 +612,7 @@ sub detectReceiverAjax {
         return $reply->({
             success     => 0,
             receiver    => $rec_idx,
-            error       => "HTTP fout: $@",
+            error       => "HTTP error: $@",
             sound_modes => $sound_modes,
         });
     }
@@ -632,17 +632,17 @@ sub beforeRender {
         my $sm_val = $prefs->get("${rp}sound_mode_z1");
         my $sm_list = $params->{"sound_modes_${rp}z1"};
         if ($sm_val && !grep { $_->{value} eq $sm_val } @$sm_list) {
-            unshift @$sm_list, { value => $sm_val, name => "$sm_val (Aangepast)", desc => 'Aangepaste geluidsmodus' };
+            unshift @$sm_list, { value => $sm_val, name => "$sm_val (Custom)", desc => 'Custom sound mode' };
         }
 
         my $rp_val = $prefs->get("${rp}room_preset_z1");
         my $rp_list = $params->{"room_presets_${rp}z1"};
         if ($rp_val && !grep { $_->{value} eq $rp_val } @$rp_list) {
-            unshift @$rp_list, { value => $rp_val, name => "$rp_val (Aangepast)", desc => 'Aangepaste kalibratie preset' };
+            unshift @$rp_list, { value => $rp_val, name => "$rp_val (Custom)", desc => 'Custom room preset' };
         }
     }
 
-    $params->{available_playlists}         = getAvailablePlaylists();
+    $params->{available_playlists}         = [ @{ getAvailablePlaylists() } ];
     $params->{available_dynamic_playlists} = [ @{ getAvailableDynamicPlaylists() } ];
 
     my $has_dpl_plugin = 0;
@@ -668,7 +668,7 @@ sub beforeRender {
             my $cur_pl = $prefs->get("${rp}playlist_${z}");
             if ($cur_pl && !grep { $_->{id} eq $cur_pl } @{$params->{available_playlists}}) {
                 (my $display = $cur_pl) =~ s{^.*/}{};
-                unshift @{$params->{available_playlists}}, { id => $cur_pl, title => "$display (Opgeslagen)", url => $cur_pl };
+                unshift @{$params->{available_playlists}}, { id => $cur_pl, title => "$display (Saved)", url => $cur_pl };
             }
         }
     }
@@ -697,7 +697,7 @@ sub beforeRender {
             $cur_macs{$sel_key} = $clean;
             if ($clean && !$seen_macs{$clean}) {
                 my $display = join(':', $clean =~ /../g);
-                push @players, { id => $display, name => "$display (Offline / Opgeslagen)" };
+                push @players, { id => $display, name => "$display (Offline / Saved)" };
                 $seen_macs{$clean} = 1;
             }
         }
@@ -799,7 +799,13 @@ sub _sanitizeSubmittedParams {
             if (defined $params->{$timeout_key}) {
                 $params->{$timeout_key} =~ s/^\s+|\s+$//g;
                 $params->{$timeout_key} =~ s/[^0-9]//g;
-                $params->{$timeout_key} = '10' if $params->{$timeout_key} eq '';
+                if ($params->{$timeout_key} eq '') {
+                    $params->{$timeout_key} = '10';
+                } else {
+                    my $to = int($params->{$timeout_key});
+                    $to = 180 if $to > 180;
+                    $params->{$timeout_key} = "$to";
+                }
             }
         }
     }

@@ -939,3 +939,61 @@ PLUGIN_MARANTZHTTP_TELNET_PORT_DESC
 	ES	Por defecto: 23 (puerto serie sobre IP Denon / Marantz)
 	IT	Predefinito: 23 (porta serial-over-IP Denon / Marantz)
 
+PLUGIN_MARANTZHTTP_RECEIVER_2_ACTIVATION
+	EN	Receiver 2 Activation
+	NL	Receiver 2 Activatie
+	DE	Receiver 2 Aktivierung
+	FR	Activation de l'ampli 2
+	ES	Activación del receptor 2
+	IT	Attivazione sintoamplificatore 2
+
+PLUGIN_MARANTZHTTP_RECEIVER_DETECTED
+	EN	detected (Active mode:
+	NL	gedetecteerd (Actieve modus:
+	DE	erkannt (Aktiver Modus:
+	FR	détecté (Mode actif :
+	ES	detectado (Modo activo:
+	IT	rilevato (Modalità attiva:
+
+PLUGIN_MARANTZHTTP_DETECTED_SUFFIX
+	EN	Detected
+	NL	Gedetecteerd
+	DE	Erkannt
+	FR	Détecté
+	ES	Detectado
+	IT	Rilevato
+
+PLUGIN_MARANTZHTTP_SAVED_SUFFIX
+	EN	Saved
+	NL	Opgeslagen
+	DE	Gespeichert
+	FR	Enregistré
+	ES	Guardado
+	IT	Salvato
+
+PLUGIN_MARANTZHTTP_CUSTOM_SUFFIX
+	EN	Custom
+	NL	Aangepast
+	DE	Benutzerdefiniert
+	FR	Personnalisé
+	ES	Personalizado
+	IT	Personalizzato
+
+PLUGIN_MARANTZHTTP_ROOM_PRESET_PLACEHOLDER
+	EN	e.g. SPPR 1 or PSDIRAC 1
+	NL	Bijv. SPPR 1 of PSDIRAC 1
+	DE	z. B. SPPR 1 oder PSDIRAC 1
+	FR	ex. SPPR 1 ou PSDIRAC 1
+	ES	p. ej. SPPR 1 o PSDIRAC 1
+	IT	es. SPPR 1 o PSDIRAC 1
+
+PLUGIN_MARANTZHTTP_DYNAMIC_PL_PLACEHOLDER
+	EN	e.g. topliedjes
+	NL	Bijv. topliedjes
+	DE	z. B. topliedjes
+	FR	ex. topliedjes
+	ES	p. ej. topliedjes
+	IT	es. topliedjes
+
+
+
