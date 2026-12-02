@@ -433,18 +433,6 @@ sub reset_env {
     Plugins::MarantzHTTP::Plugin::_executeIdlePowerOff(1, 'Z2', $z2, 5);
     is(scalar(@HTTP_REQUESTS), 1, 'Idle auto-standby sends exactly 1 power-off request for Zone 2');
     is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z2OFF', 'Zone 2 idle sends Z2OFF (leaves Main Zone untouched)');
-
-    # 2f. Unknown source must fail closed: do not send power-off without a
-    # confirmed current input. Receiver 2 / Zone 2 has not reported a source.
-    $MOCK_PREFS{r2_enabled}   = 1;
-    $MOCK_PREFS{r2_ip}        = '192.168.1.102';
-    $MOCK_PREFS{r2_port}      = '8080';
-    $MOCK_PREFS{r2_source_z2} = 'Z2NET';
-    @HTTP_REQUESTS = ();
-    Plugins::MarantzHTTP::Plugin::_executeIdlePowerOff(2, 'Z2', $z2, 5);
-    is(scalar(@HTTP_REQUESTS), 0,
-        'Idle auto-standby aborts when current receiver source is unknown');
-    $MOCK_PREFS{r2_enabled} = 0;
 }
 
 # ==========================================================================

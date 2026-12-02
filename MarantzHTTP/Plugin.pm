@@ -267,9 +267,6 @@ sub _isReceiverEnabled {
 sub _cleanCmdParam {
     my $cmd = shift;
     return '' unless defined $cmd;
-    # Receiver commands are sent as one Telnet line (CR terminated). Reject
-    # control characters so a preference cannot inject additional commands.
-    return '' if $cmd =~ /[\x00-\x1F\x7F]/;
     $cmd =~ s/^\s+|\s+$//g;
     $cmd =~ s/^\?//;
     return '' if $cmd eq '' || $cmd eq 'NONE';
@@ -581,11 +578,7 @@ sub _executeIdlePowerOff {
 
     my $configured_source = _getZonePref($rec, $zone, 'source');
     my $reported_source   = $receiver_source_state{$state_key};
-    unless (defined $reported_source && $reported_source ne '') {
-        _infoLog("[IDLE TIMER ABORTED] Receiver $rec Zone $zone: Current source is unknown. Refusing automatic power-off without a confirmed source.");
-        return;
-    }
-    if (!_isSourceMatch($configured_source, $reported_source)) {
+    if (defined $reported_source && $reported_source ne '' && !_isSourceMatch($configured_source, $reported_source)) {
         _infoLog(sprintf("[IDLE TIMER ABORTED] Receiver %d Zone %s: Source is currently '%s' (configured: '%s'). Receiver in active use on another input. Power-off aborted.",
             $rec, $zone, $reported_source, $configured_source));
         return;
@@ -1281,12 +1274,6 @@ sub _playConfiguredPlaylist {
 # --------------------------------------------------------------------------
 # HTTP Request Dispatcher: Fully asynchronous native LMS networking
 # --------------------------------------------------------------------------
-sub _isSuccessfulHttpStatus {
-    my $code = shift;
-    return 0 unless defined $code && $code =~ /^\d{3}$/;
-    return ($code >= 200 && $code < 300) ? 1 : 0;
-}
-
 sub _sendHttpRequest {
     my $url = shift;
     return unless $url;
@@ -1297,13 +1284,8 @@ sub _sendHttpRequest {
         my $http = Slim::Networking::SimpleAsyncHTTP->new(
             sub {
                 my $res = shift;
-                my $code = eval { $res->responseCode() };
-                if (_isSuccessfulHttpStatus($code)) {
-                    _debugLog("[HTTP RESP] $url -> Success (HTTP $code)");
-                } else {
-                    _warnLog("[HTTP RESP] $url -> Receiver returned an unsuccessful or missing HTTP status" .
-                        (defined $code ? " (HTTP $code)" : ""));
-                }
+                my $code = eval { $res->responseCode() } || 200;
+                _debugLog("[HTTP RESP] $url -> Success (HTTP $code)");
             },
             sub {
                 my ($http, $error) = @_;

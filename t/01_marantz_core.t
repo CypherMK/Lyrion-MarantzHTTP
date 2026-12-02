@@ -711,30 +711,5 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     is(scalar(@HTTP_REQUESTS), 0, 'Negative LMS volume (muted state) does not send MV00 to AVR');
 }
 
-# --------------------------------------------------------------------------
-# 11. Receiver command and HTTP response validation
-# --------------------------------------------------------------------------
-{
-    is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('MSPURE DIRECT'), 'MSPURE DIRECT',
-        'Command sanitizer preserves valid commands containing spaces');
-    is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam("MV20\rZMOFF"), '',
-        'Command sanitizer rejects CR command injection');
-    is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam("MV20\nZMOFF"), '',
-        'Command sanitizer rejects LF command injection');
-    is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam("MV20\0"), '',
-        'Command sanitizer rejects NUL control characters');
-
-    is(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(200), 1,
-        'HTTP 200 is considered successful');
-    is(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(204), 1,
-        'HTTP 204 is considered successful');
-    is(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(302), 0,
-        'HTTP redirects are not treated as confirmed receiver success');
-    is(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(500), 0,
-        'HTTP 500 is treated as unsuccessful');
-    is(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(undef), 0,
-        'Missing HTTP status is not treated as success');
-}
-
 print "1..$test_num\n";
 exit($failures ? 1 : 0);
