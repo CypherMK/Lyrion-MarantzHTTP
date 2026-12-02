@@ -47,6 +47,9 @@ our @TIMERS_SCHEDULED;
 our @TIMERS_KILLED;
 our @HTTP_REQUESTS;
 our @SELECT_REMOVED;
+our @SELECT_WRITE_CALLBACKS;
+our @HTTP_CLIENTS;
+our $HTTP_RESPONSE_CODE_READ = 0;
 
 BEGIN {
     $INC{'Slim/Plugin/Base.pm'} = __FILE__;
@@ -130,7 +133,9 @@ BEGIN {
     package Slim::Networking::SimpleAsyncHTTP;
     sub new {
         my ($cls, $cb, $err_cb, $opts) = @_;
-        return bless { cb => $cb, err_cb => $err_cb, opts => $opts }, $cls;
+        my $self = bless { cb => $cb, err_cb => $err_cb, opts => $opts }, $cls;
+        push @main::HTTP_CLIENTS, $self;
+        return $self;
     }
     sub get {
         my ($self, $url) = @_;
@@ -141,11 +146,14 @@ BEGIN {
     $INC{'Slim/Networking/Select.pm'} = __FILE__;
     package Slim::Networking::Select;
     sub addRead     {}
-    sub addWrite    {}
+    sub addWrite    { push @main::SELECT_WRITE_CALLBACKS, $_[1]; }
     sub addError    {}
     sub removeRead  { push @main::SELECT_REMOVED, 'read'; }
     sub removeWrite { push @main::SELECT_REMOVED, 'write'; }
     sub removeError { push @main::SELECT_REMOVED, 'error'; }
+
+    package Mock::HTTPResponse;
+    sub responseCode { $main::HTTP_RESPONSE_CODE_READ++; return $_[0]->{code}; }
 
     $INC{'Plugins/MarantzHTTP/Settings.pm'} = __FILE__;
     package Plugins::MarantzHTTP::Settings;
@@ -433,6 +441,18 @@ sub reset_env {
     Plugins::MarantzHTTP::Plugin::_executeIdlePowerOff(1, 'Z2', $z2, 5);
     is(scalar(@HTTP_REQUESTS), 1, 'Idle auto-standby sends exactly 1 power-off request for Zone 2');
     is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z2OFF', 'Zone 2 idle sends Z2OFF (leaves Main Zone untouched)');
+
+    # 2f. Unknown source must fail closed: do not send power-off without a
+    # confirmed current input. Receiver 2 / Zone 2 has not reported a source.
+    $MOCK_PREFS{r2_enabled}   = 1;
+    $MOCK_PREFS{r2_ip}        = '192.168.1.102';
+    $MOCK_PREFS{r2_port}      = '8080';
+    $MOCK_PREFS{r2_source_z2} = 'Z2NET';
+    @HTTP_REQUESTS = ();
+    Plugins::MarantzHTTP::Plugin::_executeIdlePowerOff(2, 'Z2', $z2, 5);
+    is(scalar(@HTTP_REQUESTS), 0,
+        'Idle auto-standby aborts when current receiver source is unknown');
+    $MOCK_PREFS{r2_enabled} = 0;
 }
 
 # ==========================================================================
@@ -526,6 +546,67 @@ sub reset_env {
     }
 
     close($avr_sock);
+    reset_env();
+}
+
+
+# ==========================================================================
+# 4. HTTP callback handling and buffered non-blocking Telnet writes
+# ==========================================================================
+{
+    reset_env();
+
+    # Exercise the actual asynchronous HTTP success and error callbacks.
+    @HTTP_CLIENTS = ();
+    $HTTP_RESPONSE_CODE_READ = 0;
+    Plugins::MarantzHTTP::Plugin::_sendHttpRequest('http://receiver.local/test');
+    is(scalar(@HTTP_CLIENTS), 1, '_sendHttpRequest creates an async HTTP client');
+    is($HTTP_CLIENTS[0]->{opts}->{timeout}, 3, 'HTTP callback client uses the configured timeout');
+    $HTTP_CLIENTS[0]->{cb}->(bless({ code => 204 }, 'Mock::HTTPResponse'));
+    is($HTTP_RESPONSE_CODE_READ, 1, 'HTTP success callback reads the real response status');
+    ok(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(204), '2xx HTTP response is classified as successful');
+    ok(!Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(503), '5xx HTTP response is classified as unsuccessful');
+
+    Plugins::MarantzHTTP::Plugin::_sendHttpRequest('http://receiver.local/failure');
+    $HTTP_CLIENTS[1]->{cb}->(bless({ code => 503 }, 'Mock::HTTPResponse'));
+    is($HTTP_RESPONSE_CODE_READ, 2, 'HTTP response callback also reads a server-error status');
+    $HTTP_CLIENTS[0]->{err_cb}->($HTTP_CLIENTS[0], 'connection refused');
+    ok(1, 'HTTP error callback can be invoked with a transport failure');
+
+    # Simulate a short write followed by EAGAIN, then writable readiness.
+    require Socket;
+    socketpair(my $peer, my $plugin_sock, Socket::AF_UNIX(), Socket::SOCK_STREAM(), Socket::PF_UNSPEC())
+        or die "socketpair failed: $!";
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, $plugin_sock, 'receiver.local', 23);
+    my $state = Plugins::MarantzHTTP::Plugin::_getTelnetTestState(1);
+    my $write_calls = 0;
+    @SELECT_WRITE_CALLBACKS = ();
+    {
+        no warnings 'redefine';
+        local *Plugins::MarantzHTTP::Plugin::_writeTelnetBytes = sub {
+            my ($sock, $payload) = @_;
+            $write_calls++;
+            if ($write_calls == 1) {
+                syswrite($sock, substr($payload, 0, 2));
+                return 2; # emulate a short successful write
+            }
+            if ($write_calls == 2) {
+                $! = Errno::EAGAIN();
+                return undef;
+            }
+            return syswrite($sock, $payload);
+        };
+        ok(Plugins::MarantzHTTP::Plugin::_sendTelnetRaw(1, 'MSSTEREO'), 'Telnet command is accepted when only part can be written immediately');
+        is($state->{write_buffer}, "STEREO\r", 'Unwritten command suffix remains queued after short write and EAGAIN');
+        ok(scalar(@SELECT_WRITE_CALLBACKS) > 0, 'Pending Telnet bytes register a writable callback');
+        $SELECT_WRITE_CALLBACKS[-1]->();
+        is($state->{write_buffer}, '', 'Writable callback drains the remaining Telnet bytes');
+    }
+    my $received = '';
+    sysread($peer, $received, 128);
+    is($received, "MSSTEREO\r", 'Peer receives the complete command in order across the partial write and retry');
+    close($peer);
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
     reset_env();
 }
 

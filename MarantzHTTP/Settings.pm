@@ -473,9 +473,19 @@ sub _sanitizeIp {
     my $ip = shift;
     return '' unless defined $ip;
     $ip =~ s/^\s+|\s+$//g;
+    return '' if $ip eq '' || $ip =~ /[\x00-\x20\x7f]/;
     $ip =~ s{^https?://}{}i;
     $ip =~ s{/.*$}{};
-    $ip =~ s{:[0-9]+$}{};
+    $ip =~ s{:[0-9]+$}{} if $ip !~ /^\[[0-9a-f:]+\]$/i;
+
+    # Accept IPv4 literals or DNS hostnames; reject URL syntax and malformed hosts.
+    if ($ip =~ /^\d+(?:\.\d+){3}$/) {
+        my @octets = split /\./, $ip;
+        return '' if grep { $_ > 255 } @octets;
+        return $ip;
+    }
+    return '' unless length($ip) <= 253;
+    return '' unless $ip =~ /\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\z/;
     return $ip;
 }
 
@@ -483,8 +493,9 @@ sub _sanitizePort {
     my $port = shift;
     return '8080' unless defined $port;
     $port =~ s/^\s+|\s+$//g;
-    $port =~ s/[^0-9]//g;
-    return $port ne '' ? $port : '8080';
+    return '8080' unless $port =~ /^\d+$/;
+    my $num = int($port);
+    return ($num >= 1 && $num <= 65535) ? "$num" : '8080';
 }
 
 sub _normalizeMac {

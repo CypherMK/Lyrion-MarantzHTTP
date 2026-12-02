@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.3.2';
+our $VERSION = '2.3.3';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -242,8 +242,9 @@ sub _getTargetPort {
     my $port = _getReceiverPref($rec, 'port');
     return '8080' unless defined $port;
     $port =~ s/^\s+|\s+$//g;
-    $port =~ s/[^0-9]//g;
-    return $port ne '' ? $port : '8080';
+    return '8080' unless $port =~ /^\d+$/;
+    my $num = int($port);
+    return ($num >= 1 && $num <= 65535) ? "$num" : '8080';
 }
 
 sub _getTelnetPort {
@@ -267,6 +268,9 @@ sub _isReceiverEnabled {
 sub _cleanCmdParam {
     my $cmd = shift;
     return '' unless defined $cmd;
+    # Receiver commands are sent as one Telnet line (CR terminated). Reject
+    # control characters so a preference cannot inject additional commands.
+    return '' if $cmd =~ /[\x00-\x1F\x7F]/;
     $cmd =~ s/^\s+|\s+$//g;
     $cmd =~ s/^\?//;
     return '' if $cmd eq '' || $cmd eq 'NONE';
@@ -578,7 +582,11 @@ sub _executeIdlePowerOff {
 
     my $configured_source = _getZonePref($rec, $zone, 'source');
     my $reported_source   = $receiver_source_state{$state_key};
-    if (defined $reported_source && $reported_source ne '' && !_isSourceMatch($configured_source, $reported_source)) {
+    unless (defined $reported_source && $reported_source ne '') {
+        _infoLog("[IDLE TIMER ABORTED] Receiver $rec Zone $zone: Current source is unknown. Refusing automatic power-off without a confirmed source.");
+        return;
+    }
+    if (!_isSourceMatch($configured_source, $reported_source)) {
         _infoLog(sprintf("[IDLE TIMER ABORTED] Receiver %d Zone %s: Source is currently '%s' (configured: '%s'). Receiver in active use on another input. Power-off aborted.",
             $rec, $zone, $reported_source, $configured_source));
         return;
@@ -1274,6 +1282,12 @@ sub _playConfiguredPlaylist {
 # --------------------------------------------------------------------------
 # HTTP Request Dispatcher: Fully asynchronous native LMS networking
 # --------------------------------------------------------------------------
+sub _isSuccessfulHttpStatus {
+    my $code = shift;
+    return 0 unless defined $code && $code =~ /^\d{3}$/;
+    return ($code >= 200 && $code < 300) ? 1 : 0;
+}
+
 sub _sendHttpRequest {
     my $url = shift;
     return unless $url;
@@ -1284,8 +1298,13 @@ sub _sendHttpRequest {
         my $http = Slim::Networking::SimpleAsyncHTTP->new(
             sub {
                 my $res = shift;
-                my $code = eval { $res->responseCode() } || 200;
-                _debugLog("[HTTP RESP] $url -> Success (HTTP $code)");
+                my $code = eval { $res->responseCode() };
+                if (_isSuccessfulHttpStatus($code)) {
+                    _debugLog("[HTTP RESP] $url -> Success (HTTP $code)");
+                } else {
+                    _warnLog("[HTTP RESP] $url -> Receiver returned an unsuccessful or missing HTTP status" .
+                        (defined $code ? " (HTTP $code)" : ""));
+                }
             },
             sub {
                 my ($http, $error) = @_;
@@ -1766,6 +1785,8 @@ sub _disconnectTelnet {
     $st->{connected}      = 0;
     $st->{connecting}     = 0;
     $st->{buffer}         = '';
+    $st->{write_buffer}   = '';
+    $st->{write_watcher}  = 0;
     $st->{keepalive_sent} = 0;
     $st->{backoff}        = 5 if $reset_backoff;
 }
@@ -1858,6 +1879,12 @@ sub _onTelnetWritable {
     my ($rec, $sock) = @_;
     my $st = $telnet_state{$rec};
     return unless $st && $st->{sock} && $st->{sock} == $sock;
+
+    # Once connected, writable notifications drain any queued command bytes.
+    if ($st->{connected}) {
+        _flushTelnetWriteBuffer($rec, $sock);
+        return;
+    }
 
     eval {
         require Slim::Networking::Select;
@@ -1996,6 +2023,8 @@ sub _setTelnetTestConnection {
             connected      => 1,
             connecting     => 0,
             buffer         => '',
+            write_buffer   => '',
+            write_watcher  => 0,
             backoff        => 5,
             last_rx_time   => time(),
             last_tx_time   => 0,
@@ -2012,30 +2041,69 @@ sub _getTelnetTestState {
     return $telnet_state{$rec};
 }
 
+sub _writeTelnetBytes {
+    my ($sock, $payload) = @_;
+    return syswrite($sock, $payload);
+}
+
+# Flush queued Telnet bytes without blocking. A short write or EAGAIN leaves
+# the remainder queued and enables the Select write watcher for a later retry.
+sub _flushTelnetWriteBuffer {
+    my ($rec, $sock) = @_;
+    my $st = $telnet_state{$rec};
+    return 0 unless $st && $st->{sock} && $st->{sock} == $sock && $st->{connected};
+
+    require Errno;
+    local $SIG{PIPE} = 'IGNORE';
+    while (length($st->{write_buffer} || '')) {
+        my $written = eval { _writeTelnetBytes($sock, $st->{write_buffer}) };
+        if (!defined $written) {
+            return 1 if $!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR};
+            _handleTelnetDisconnect($rec, "Write error: $!");
+            return 0;
+        }
+        if ($written == 0) {
+            _handleTelnetDisconnect($rec, 'Socket write returned zero');
+            return 0;
+        }
+        substr($st->{write_buffer}, 0, $written, '');
+    }
+
+    $st->{last_tx_time} = time();
+    if ($st->{write_watcher}) {
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::removeWrite($sock);
+        };
+        $st->{write_watcher} = 0;
+    }
+    return 1;
+}
+
 sub _sendTelnetRaw {
     my ($rec, $cmd) = @_;
     return 0 unless defined $cmd && $cmd ne '';
     my $st = $telnet_state{$rec};
     return 0 unless $st && $st->{connected} && $st->{sock};
 
-    my $payload = "$cmd\r";
-    require Errno;
-    local $SIG{PIPE} = 'IGNORE';
-    my $written = eval { syswrite($st->{sock}, $payload) };
-    if (!defined $written) {
-        if ($!{EAGAIN} || $!{EWOULDBLOCK}) {
-            _warnLog("[TELNET] Receiver $rec: Socket write buffer full for '$cmd'. Falling back to HTTP.");
+    $st->{write_buffer} = '' unless defined $st->{write_buffer};
+    $st->{write_buffer} .= "$cmd\r";
+    my $ok = _flushTelnetWriteBuffer($rec, $st->{sock});
+    return 0 unless $ok;
+
+    if (length($st->{write_buffer}) && !$st->{write_watcher}) {
+        my $sock = $st->{sock};
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::addWrite($sock, sub { _onTelnetWritable($rec, $sock); });
+            $st->{write_watcher} = 1;
+        };
+        if ($@) {
+            $st->{write_watcher} = 0;
+            _handleTelnetDisconnect($rec, "Unable to monitor pending write: $@");
             return 0;
         }
-        _handleTelnetDisconnect($rec, "Write error: $!");
-        return 0;
     }
-    if ($written < length($payload)) {
-        _warnLog("[TELNET] Receiver $rec: Partial Telnet write ($written/" . length($payload) . " bytes) for '$cmd'. Closing Telnet and falling back to HTTP.");
-        _handleTelnetDisconnect($rec, 'Partial write');
-        return 0;
-    }
-    $st->{last_tx_time} = time();
     return 1;
 }
 
