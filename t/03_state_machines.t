@@ -567,7 +567,7 @@ sub reset_env {
     ok(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(204), '2xx HTTP response is classified as successful');
     ok(!Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(503), '5xx HTTP response is classified as unsuccessful');
     $HTTP_CLIENTS[0]->{err_cb}->($HTTP_CLIENTS[0], 'connection refused');
-    pass('HTTP error callback can be invoked with a transport failure');
+    ok(1, 'HTTP error callback can be invoked with a transport failure');
 
     # Simulate a short write followed by EAGAIN, then writable readiness.
     require Socket;
@@ -576,6 +576,7 @@ sub reset_env {
     Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, $plugin_sock, 'receiver.local', 23);
     my $state = Plugins::MarantzHTTP::Plugin::_getTelnetTestState(1);
     my $write_calls = 0;
+    @SELECT_WRITE_CALLBACKS = ();
     {
         no warnings 'redefine';
         local *Plugins::MarantzHTTP::Plugin::_writeTelnetBytes = sub {
