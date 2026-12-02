@@ -84,5 +84,17 @@ is($params->{pref_r2_power_volume_z2},    '30',              'Defaults empty Z2 
 is($params->{pref_idle_timeout_z1},       '10',              'Defaults empty idle_timeout to 10');
 is($params->{pref_r2_dynamic_playlist_z2}, 'dplccustom_jazz', 'Preserves & trims valid custom dynamic playlist ID');
 
+
+is(Plugins::MarantzHTTP::Settings::_sanitizePort('8080'), '8080', 'Accepts valid HTTP port');
+is(Plugins::MarantzHTTP::Settings::_sanitizePort('65535'), '65535', 'Accepts maximum TCP port');
+is(Plugins::MarantzHTTP::Settings::_sanitizePort('0'), '8080', 'Rejects port zero');
+is(Plugins::MarantzHTTP::Settings::_sanitizePort('65536'), '8080', 'Rejects port above TCP range');
+is(Plugins::MarantzHTTP::Settings::_sanitizePort('80x80'), '8080', 'Rejects non-numeric port');
+is(Plugins::MarantzHTTP::Settings::_sanitizeIp('receiver.local'), 'receiver.local', 'Accepts valid receiver hostname');
+is(Plugins::MarantzHTTP::Settings::_sanitizeIp('256.1.1.1'), '', 'Rejects IPv4 octets above 255');
+is(Plugins::MarantzHTTP::Settings::_sanitizeIp('192.168.1.50/path'), '192.168.1.50', 'Preserves supported receiver URL cleanup');
+is(Plugins::MarantzHTTP::Settings::_sanitizeIp('https://receiver.local:8080/path'), 'receiver.local', 'Accepts receiver URL with port');
+is(Plugins::MarantzHTTP::Settings::_sanitizeIp('receiver.local?x=1'), '', 'Rejects query strings in receiver host');
+
 print "1..$test_num\n";
 exit($failures ? 1 : 0);
