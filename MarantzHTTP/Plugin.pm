@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.3.2';
+our $VERSION = '2.3.3';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
