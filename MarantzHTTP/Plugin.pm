@@ -1786,6 +1786,7 @@ sub _disconnectTelnet {
     $st->{connecting}     = 0;
     $st->{buffer}         = '';
     $st->{write_buffer}   = '';
+    $st->{write_watcher}  = 0;
     $st->{keepalive_sent} = 0;
     $st->{backoff}        = 5 if $reset_backoff;
 }
@@ -2023,6 +2024,7 @@ sub _setTelnetTestConnection {
             connecting     => 0,
             buffer         => '',
             write_buffer   => '',
+            write_watcher  => 0,
             backoff        => 5,
             last_rx_time   => time(),
             last_tx_time   => 0,
@@ -2068,10 +2070,13 @@ sub _flushTelnetWriteBuffer {
     }
 
     $st->{last_tx_time} = time();
-    eval {
-        require Slim::Networking::Select;
-        Slim::Networking::Select::removeWrite($sock);
-    };
+    if ($st->{write_watcher}) {
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::removeWrite($sock);
+        };
+        $st->{write_watcher} = 0;
+    }
     return 1;
 }
 
@@ -2086,13 +2091,15 @@ sub _sendTelnetRaw {
     my $ok = _flushTelnetWriteBuffer($rec, $st->{sock});
     return 0 unless $ok;
 
-    if (length($st->{write_buffer})) {
+    if (length($st->{write_buffer}) && !$st->{write_watcher}) {
         my $sock = $st->{sock};
         eval {
             require Slim::Networking::Select;
             Slim::Networking::Select::addWrite($sock, sub { _onTelnetWritable($rec, $sock); });
+            $st->{write_watcher} = 1;
         };
         if ($@) {
+            $st->{write_watcher} = 0;
             _handleTelnetDisconnect($rec, "Unable to monitor pending write: $@");
             return 0;
         }
