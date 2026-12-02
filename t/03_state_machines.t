@@ -583,6 +583,7 @@ sub reset_env {
             my ($sock, $payload) = @_;
             $write_calls++;
             if ($write_calls == 1) {
+                syswrite($sock, substr($payload, 0, 2));
                 return 2; # emulate a short successful write
             }
             if ($write_calls == 2) {
@@ -599,7 +600,7 @@ sub reset_env {
     }
     my $received = '';
     sysread($peer, $received, 128);
-    is($received, "REO\r", 'Peer receives exactly the unwritten suffix after retry');
+    is($received, "MSSTEREO\r", 'Peer receives exactly the unwritten suffix after retry');
     close($peer);
     Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
     reset_env();
