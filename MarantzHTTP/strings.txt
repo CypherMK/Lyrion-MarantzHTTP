@@ -31,12 +31,12 @@ PLUGIN_MARANTZHTTP_PORT
 	IT	Porta Marantz
 
 PLUGIN_MARANTZHTTP_PORT_DESC
-	EN	Default: 8080 (use 80 for newer HEOS-generation AVRs)
-	NL	Standaard: 8080 (gebruik 80 voor nieuwere HEOS-generatie AVR's)
-	DE	Standard: 8080 (Port 80 für neuere HEOS-Generationen verwenden)
-	FR	Défaut : 8080 (utiliser 80 pour les modèles HEOS récents)
-	ES	Por defecto: 8080 (use 80 para receptores recientes con HEOS)
-	IT	Predefinito: 8080 (usa 80 per i sintoamplificatori più recenti con HEOS)
+	EN	Default: 8080 (try 80 for older pre-HEOS AVRs)
+	NL	Standaard: 8080 (probeer 80 voor oudere pre-HEOS AVR's)
+	DE	Standard: 8080 (Port 80 für ältere Vor-HEOS-AVR verwenden)
+	FR	Défaut : 8080 (essayer 80 pour les anciens modèles pré-HEOS)
+	ES	Por defecto: 8080 (pruebe 80 para receptores antiguos sin HEOS)
+	IT	Predefinito: 8080 (prova 80 per i vecchi modelli pre-HEOS)
 
 PLUGIN_MARANTZHTTP_NONE
 	EN	None / Disabled
@@ -852,12 +852,12 @@ PLUGIN_MARANTZHTTP_R2_IP_DESC
 	IT	Esempio: 192.168.1.101 (IP del tuo secondo sintoamplificatore)
 
 PLUGIN_MARANTZHTTP_R2_PORT_DESC
-	EN	Default: 8080 (or 80 for newer HEOS-generation AVRs)
-	NL	Standaard: 8080 (of 80 voor nieuwere HEOS-generatie AVR's)
-	DE	Standard: 8080 (oder 80 für neuere HEOS-Generationen)
-	FR	Défaut : 8080 (ou 80 pour les modèles HEOS récents)
-	ES	Por defecto: 8080 (u 80 para modelos recientes con HEOS)
-	IT	Predefinito: 8080 (o 80 per modelli recenti con HEOS)
+	EN	Default: 8080 (or 80 for older pre-HEOS AVRs)
+	NL	Standaard: 8080 (of 80 voor oudere pre-HEOS AVR's)
+	DE	Standard: 8080 (oder 80 für ältere Vor-HEOS-AVR)
+	FR	Défaut : 8080 (ou 80 pour les anciens modèles pré-HEOS)
+	ES	Por defecto: 8080 (u 80 para modelos antiguos sin HEOS)
+	IT	Predefinito: 8080 (o 80 per i vecchi modelli pre-HEOS)
 
 PLUGIN_MARANTZHTTP_R2_MAC_Z1_DESC
 	EN	MAC address of the player dedicated to Receiver 2 Main Zone

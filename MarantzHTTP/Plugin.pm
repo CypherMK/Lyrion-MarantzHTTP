@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.3.0';
+our $VERSION = '2.3.1';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -133,6 +133,13 @@ my %sync_unlock_timers;
 my %last_marantz_synced_vol;
 my %last_marantz_vol_sync_time;
 my %last_lms_vol_tx;
+
+# Per-client state tracking for mute feedback loop prevention
+my %mute_syncing_clients;
+my %mute_sync_unlock_timers;
+my %last_marantz_synced_mute;
+my %last_marantz_mute_sync_time;
+my %last_lms_mute_tx;
 
 # Independent state tracking keyed by compound key "$rec:$zone" (e.g. "1:MV", "1:Z2", "2:MV", "2:Z2")
 my %receiver_power_state;     # 'ON' or 'STANDBY'
@@ -363,8 +370,9 @@ sub initPlugin {
     require Plugins::MarantzHTTP::Settings;
     Plugins::MarantzHTTP::Settings->new();
 
-    # Volume sync: Lyrion -> Marantz
+    # Volume & Mute sync: Lyrion -> Marantz
     Slim::Control::Request::subscribe(\&volumeCallback, [['mixer'], ['volume']]);
+    Slim::Control::Request::subscribe(\&mutingCallback, [['mixer'], ['muting']]);
 
     # Playback polling management: start/stop polling timer
     Slim::Control::Request::subscribe(\&playbackCallback, [['play'], ['pause'], ['stop']]);
@@ -420,6 +428,11 @@ sub shutdownPlugin {
     require Slim::Utils::Timers;
     for my $mac (keys %sync_unlock_timers) {
         if (my $cb = delete $sync_unlock_timers{$mac}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+    }
+    for my $mac (keys %mute_sync_unlock_timers) {
+        if (my $cb = delete $mute_sync_unlock_timers{$mac}) {
             eval { Slim::Utils::Timers::killTimers(undef, $cb); };
         }
     }
@@ -1005,6 +1018,38 @@ sub _applyLmsVolumeSync {
     Slim::Utils::Timers::setTimer(undef, $clear_at, $unlock_cb);
 }
 
+sub _getClientMute {
+    my $client = shift;
+    return 0 unless $client;
+    my $m = eval { $client->mute() };
+    return ($m ? 1 : 0) if defined $m;
+    my $vol = eval { $client->volume() };
+    return (defined $vol && $vol < 0) ? 1 : 0;
+}
+
+sub _applyLmsMuteSync {
+    my ($client, $mute, $clear_at, $log_msg) = @_;
+    return unless $client;
+    $mute = $mute ? 1 : 0;
+    my $mac = _clientMac($client);
+    $mute_syncing_clients{$mac}        = 1;
+    $last_marantz_synced_mute{$mac}    = $mute;
+    $last_marantz_mute_sync_time{$mac} = time();
+    _debugLog("$log_msg $mac") if $log_msg;
+    eval { $client->execute(['mixer', 'muting', $mute]); };
+    eval { $client->mute($mute); } if $client->can('mute');
+    require Slim::Utils::Timers;
+    if (my $old_timer = delete $mute_sync_unlock_timers{$mac}) {
+        eval { Slim::Utils::Timers::killTimers(undef, $old_timer); };
+    }
+    my $unlock_cb = sub {
+        delete $mute_sync_unlock_timers{$mac};
+        $mute_syncing_clients{$mac} = 0;
+    };
+    $mute_sync_unlock_timers{$mac} = $unlock_cb;
+    Slim::Utils::Timers::setTimer(undef, $clear_at, $unlock_cb);
+}
+
 # --------------------------------------------------------------------------
 # Startup Playlist Autoplay Manager
 # --------------------------------------------------------------------------
@@ -1274,8 +1319,9 @@ sub volumeCallback {
         return;
     }
 
-    my $volume = int($client->volume());
-    $volume = 0  if $volume < 0;
+    my $raw_vol = $client->volume();
+    return if !defined($raw_vol) || $raw_vol < 0;
+    my $volume = int($raw_vol);
     $volume = 98 if $volume > 98;
 
     my $now = time();
@@ -1298,6 +1344,62 @@ sub volumeCallback {
     my $transport = _sendReceiverCommand($rec, $ip, $port, $vol_cmd, 'Volume Sync', { quiet_log => 1 });
     return unless $transport;
     _infoLog("[VOLUME OUT] LMS '$client_name' ($volume) -> Receiver $rec (Zone $zone) via " . uc($transport) . ": $vol_cmd");
+}
+
+# --------------------------------------------------------------------------
+# Mute Sync: Lyrion -> Marantz (User toggles LMS mute -> sent to AVR)
+# --------------------------------------------------------------------------
+sub mutingCallback {
+    my $request = shift;
+    my $client  = $request ? $request->client() : undef;
+    return unless $client && $request->isCommand([['mixer'], ['muting']]);
+
+    my $mac         = _clientMac($client);
+    my $client_name = _clientName($client);
+    if ($mute_syncing_clients{$mac}) {
+        _debugLog("[MIXER LOOP GUARD] Mute change for $mac suppressed (originates from Marantz sync).");
+        return;
+    }
+
+    my ($rec, $zone) = getClientBinding($client);
+    unless ($rec && $zone) {
+        _debugLog("[MUTE] Player '$client_name' ($mac) does not match Receiver 1 or Receiver 2 MAC.");
+        return;
+    }
+    unless (_getReceiverPref($rec, 'sync_volume')) {
+        _debugLog("[MUTE] Volume/mute sync disabled for Receiver $rec.");
+        return;
+    }
+
+    my $param_val = eval { $request->getParam('_newvalue') };
+    my $mute;
+    if (defined $param_val && $param_val =~ /^[01]$/) {
+        $mute = int($param_val);
+    } else {
+        $mute = _getClientMute($client);
+    }
+
+    my $now = time();
+    if (defined $last_marantz_synced_mute{$mac} && $last_marantz_synced_mute{$mac} == $mute && ($now - ($last_marantz_mute_sync_time{$mac} || 0) < 3)) {
+        _debugLog("[MIXER ECHO GUARD] Mute $mute matches recent Marantz sync, suppressing echo back to AVR.");
+        return;
+    }
+
+    my $ip   = _getTargetIp($rec);
+    my $port = _getTargetPort($rec);
+    unless ($ip) {
+        _debugLog("[MUTE] Receiver $rec IP not configured, skipping mute sync for '$client_name'");
+        return;
+    }
+
+    my $mute_cmd = ($zone eq 'Z2')
+        ? ($mute ? 'Z2MUON' : 'Z2MUOFF')
+        : ($mute ? 'MUON'   : 'MUOFF');
+
+    $last_lms_mute_tx{"$rec:$zone"} = { mute => $mute, time => _hiresTime() };
+    my $transport = _sendReceiverCommand($rec, $ip, $port, $mute_cmd, 'Mute Sync', { quiet_log => 1 });
+    return unless $transport;
+    _infoLog("[MUTE OUT] LMS '$client_name' (mute=$mute) -> Receiver $rec (Zone $zone) via " . uc($transport) . ": $mute_cmd");
 }
 
 # --------------------------------------------------------------------------
@@ -1931,11 +2033,11 @@ sub _sendTelnetRaw {
 
 sub _sendTelnetInitialQueries {
     my $rec = shift || 1;
-    my @queries = ('ZM?', 'MV?', 'SI?', 'MS?');
+    my @queries = ('ZM?', 'MV?', 'MU?', 'SI?', 'MS?');
     if (_getZonePref($rec, 'Z2', 'mac') ||
         _getZonePref($rec, 'Z2', 'power_on') ||
         _getZonePref($rec, 'Z2', 'play_playlist_on_power')) {
-        push @queries, 'Z2?';
+        push @queries, 'Z2?', 'Z2MU?';
     }
 
     require Slim::Utils::Timers;
@@ -2130,6 +2232,18 @@ sub _extractVolumeFromXml {
     return $vol;
 }
 
+sub _extractMuteFromXml {
+    my ($content, $zone) = @_;
+    my $raw_mute = ($zone eq 'Z2')
+        ? _extractFirstXmlTag($content, qw(Zone2Mute zone2Mute Mute mute))
+        : _extractFirstXmlTag($content, qw(Mute mute));
+    return undef unless defined $raw_mute;
+    (my $m = uc($raw_mute)) =~ s/^\s+|\s+$//g;
+    return 1 if $m eq 'ON'  || $m eq '1' || $m eq 'TRUE';
+    return 0 if $m eq 'OFF' || $m eq '0' || $m eq 'FALSE';
+    return undef;
+}
+
 sub _handleMarantzXmlResponse {
     my ($rec, $content, $zone, $client) = @_;
     return unless $content && $client;
@@ -2156,13 +2270,15 @@ sub _handleMarantzXmlResponse {
         }
     }
 
-    my $vol = _extractVolumeFromXml($content, $zone);
+    my $vol  = _extractVolumeFromXml($content, $zone);
+    my $mute = _extractMuteFromXml($content, $zone);
 
     _applyMarantzZoneState($rec, $zone, $client, {
         power    => $norm_power,
         input    => $raw_input,
         surround => $raw_surround,
         volume   => $vol,
+        mute     => $mute,
     }, 'http');
 }
 
@@ -2392,6 +2508,21 @@ sub _applyMarantzZoneState {
             if (abs($vol - $current_vol) >= 1) {
                 _infoLog("[VOLUME SYNC] ($origin) Receiver $rec ($vol) -> LMS '$client_name' (was $current_vol). Updating LMS slider.");
                 _applyLmsVolumeSync($client, $vol, $now_hires + 1.5);
+            }
+        }
+    }
+
+    # 2. Mute Sync: Marantz -> Lyrion
+    if (_getReceiverPref($rec, 'sync_volume') && defined $state->{mute}) {
+        my $mute = $state->{mute} ? 1 : 0;
+        my $tx   = $last_lms_mute_tx{$state_key};
+        if ($origin eq 'telnet' && $tx && ($now_hires - ($tx->{time} || 0)) < 0.8 && $mute != $tx->{mute}) {
+            _debugLog("[MUTE SYNC] ($origin) Receiver $rec Zone $zone ignoring transient in-flight echo ($mute) within 0.8s of LMS mute toggle ($tx->{mute}).");
+        } else {
+            my $current_mute = _getClientMute($client);
+            if ($mute != $current_mute) {
+                _infoLog("[MUTE SYNC] ($origin) Receiver $rec (mute=$mute) -> LMS '$client_name' (was $current_mute). Updating LMS mute.");
+                _applyLmsMuteSync($client, $mute, $now_hires + 1.5);
             }
         }
     }

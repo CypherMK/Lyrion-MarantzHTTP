@@ -186,10 +186,12 @@ sub new {
         client => $args{client},
         cmd    => $args{cmd} || ['pause'],
         str    => $args{str} || 'pause',
+        params => $args{params} || {},
     }, $cls;
 }
 sub client           { $_[0]->{client} }
 sub getRequestString { $_[0]->{str} }
+sub getParam         { my ($self, $k) = @_; return $self->{params}{$k}; }
 sub isCommand {
     my ($self, $pattern) = @_;
     return 0 unless $pattern && ref($pattern) eq 'ARRAY';
@@ -214,6 +216,7 @@ sub new {
         id          => $args{id} || 'aa:bb:cc:dd:ee:01',
         name        => $args{name} || 'Player',
         vol         => $args{vol} // 30,
+        muted       => $args{muted} || 0,
         queue       => $args{queue} || [],
         change_time => $args{change_time} || 100,
         playing     => $args{playing} || 0,
@@ -229,13 +232,18 @@ sub isPlaying          { $_[0]->{playing} ? 1 : 0 }
 sub isPaused           { $_[0]->{paused}  ? 1 : 0 }
 sub isStopped          { $_[0]->{stopped} ? 1 : 0 }
 sub volume             { my ($self, $v) = @_; $self->{vol} = $v if defined $v; return $self->{vol}; }
+sub mute               { my ($self, $m) = @_; $self->{muted} = ($m ? 1 : 0) if defined $m; return $self->{muted}; }
 sub playlistLength     { scalar(@{ $_[0]->{queue} }) }
 sub playlistChangeTime { $_[0]->{change_time} }
 sub song_at            { my ($self, $idx) = @_; return $self->{queue}[$idx || 0]; }
 sub execute {
     my ($self, $cmd) = @_;
-    if ($cmd && ref($cmd) eq 'ARRAY' && $cmd->[0] && $cmd->[0] eq 'mixer' && ($cmd->[1] || '') eq 'volume' && defined $cmd->[2]) {
-        $self->{vol} = $cmd->[2];
+    if ($cmd && ref($cmd) eq 'ARRAY' && $cmd->[0] && $cmd->[0] eq 'mixer') {
+        if (($cmd->[1] || '') eq 'volume' && defined $cmd->[2]) {
+            $self->{vol} = $cmd->[2];
+        } elsif (($cmd->[1] || '') eq 'muting' && defined $cmd->[2]) {
+            $self->{muted} = $cmd->[2] ? 1 : 0;
+        }
     }
     if ($self->{on_execute}) {
         return $self->{on_execute}->($self, $cmd);
@@ -544,6 +552,105 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     is(Plugins::MarantzHTTP::Plugin::getTelnetStatus(1), 'reconnecting', 'Telnet status transitions to reconnecting after write error');
 
     Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
+}
+
+
+# --------------------------------------------------------------------------
+# 11. Bidirectional Mute Sync (Telnet, HTTP XML, LMS mutingCallback)
+# --------------------------------------------------------------------------
+{
+    is_deeply_hash(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MUON'),
+        { zone => 'MV', mute => 1 }, 'MUON parses Main Zone mute=1');
+    is_deeply_hash(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MUOFF'),
+        { zone => 'MV', mute => 0 }, 'MUOFF parses Main Zone mute=0');
+    is_deeply_hash(Plugins::MarantzHTTP::Plugin::parseTelnetLine('Z2MUON'),
+        { zone => 'Z2', mute => 1 }, 'Z2MUON parses Zone 2 mute=1');
+    is_deeply_hash(Plugins::MarantzHTTP::Plugin::parseTelnetLine('Z2MUOFF'),
+        { zone => 'Z2', mute => 0 }, 'Z2MUOFF parses Zone 2 mute=0');
+
+    is(Plugins::MarantzHTTP::Plugin::_extractMuteFromXml('<item><Mute><value>on</value></Mute></item>', 'MV'),
+        1, 'XML <Mute><value>on</value></Mute> extracts 1');
+    is(Plugins::MarantzHTTP::Plugin::_extractMuteFromXml('<item><Mute><value>off</value></Mute></item>', 'MV'),
+        0, 'XML <Mute><value>off</value></Mute> extracts 0');
+    is(Plugins::MarantzHTTP::Plugin::_extractMuteFromXml('<item><Zone2Mute><value>ON</value></Zone2Mute></item>', 'Z2'),
+        1, 'XML <Zone2Mute><value>ON</value></Zone2Mute> extracts 1 for Z2');
+
+    my $z1_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:31', name => 'MuteMain', vol => 42, muted => 0);
+    my $z2_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:32', name => 'MuteZ2',   vol => 25, muted => 0);
+    @MOCK_CLIENTS = ($z1_client, $z2_client);
+    %MOCK_PREFS = (
+        ip             => '192.168.1.100',
+        port           => '8080',
+        sync_volume    => 1,
+        telnet_enabled => 0,
+        mac_z1         => 'aa:bb:cc:dd:ee:31',
+        mac_z2         => 'aa:bb:cc:dd:ee:32',
+    );
+
+    # LMS -> AVR via HTTP
+    @HTTP_REQUESTS = ();
+    $z1_client->mute(1);
+    Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
+        client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting 1', params => { _newvalue => 1 }
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MUON',
+        'mutingCallback sends MUON via HTTP for Main Zone');
+
+    @HTTP_REQUESTS = ();
+    $z2_client->mute(0);
+    Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
+        client => $z2_client, cmd => ['mixer', 'muting'], str => 'mixer muting 0', params => { _newvalue => 0 }
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z2MUOFF',
+        'mutingCallback sends Z2MUOFF via HTTP for Zone 2');
+
+    # LMS -> AVR via Telnet + 0.8s in-flight echo guard
+    require Socket;
+    require Fcntl;
+    socketpair(my $avr_sock, my $plugin_sock, Socket::AF_UNIX(), Socket::SOCK_STREAM(), Socket::PF_UNSPEC())
+        or die "socketpair failed: $!";
+    for my $s ($avr_sock, $plugin_sock) {
+        my $fl = fcntl($s, Fcntl::F_GETFL(), 0);
+        fcntl($s, Fcntl::F_SETFL(), $fl | Fcntl::O_NONBLOCK()) if defined $fl;
+    }
+    $MOCK_PREFS{telnet_enabled} = 1;
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, $plugin_sock, '192.168.1.100', 23);
+
+    @HTTP_REQUESTS = ();
+    $z1_client->mute(1);
+    Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
+        client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting 1', params => { _newvalue => 1 }
+    ));
+    my $buf = '';
+    sysread($avr_sock, $buf, 1024);
+    is($buf, "MUON\r", 'mutingCallback dispatches MUON\r over Telnet');
+    is(scalar(@HTTP_REQUESTS), 0, 'mutingCallback emits 0 HTTP requests while Telnet connected');
+
+    # In-flight stale Telnet MUOFF echo within 0.8s is ignored
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1_client, { mute => 0 }, 'telnet');
+    is($z1_client->mute(), 1, 'In-flight Telnet MUOFF echo does not unmute LMS within 0.8s');
+
+    # AVR -> LMS via HTTP XML updates LMS mute & loop guard blocks echo back
+    @HTTP_REQUESTS = ();
+    $MOCK_PREFS{telnet_enabled} = 0;
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
+    Plugins::MarantzHTTP::Plugin::_handleMarantzXmlResponse(
+        1, '<item><ZonePower><value>ON</value></ZonePower><Mute><value>off</value></Mute></item>', 'MV', $z1_client
+    );
+    is($z1_client->mute(), 0, 'HTTP XML <Mute>off</Mute> unmutes LMS client');
+
+    Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
+        client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting 0', params => { _newvalue => 0 }
+    ));
+    is(scalar(@HTTP_REQUESTS), 0, 'Mute loop guard prevents echoing Marantz-synced mute back to AVR');
+
+    # Negative volume on muted LMS client does not send MV00
+    @HTTP_REQUESTS = ();
+    $z1_client->volume(-42);
+    Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
+        client => $z1_client, cmd => ['mixer', 'volume'], str => 'mixer volume -42'
+    ));
+    is(scalar(@HTTP_REQUESTS), 0, 'Negative LMS volume (muted state) does not send MV00 to AVR');
 }
 
 print "1..$test_num\n";
