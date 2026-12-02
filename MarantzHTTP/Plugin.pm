@@ -242,8 +242,9 @@ sub _getTargetPort {
     my $port = _getReceiverPref($rec, 'port');
     return '8080' unless defined $port;
     $port =~ s/^\s+|\s+$//g;
-    $port =~ s/[^0-9]//g;
-    return $port ne '' ? $port : '8080';
+    return '8080' unless $port =~ /^\d+$/;
+    my $num = int($port);
+    return ($num >= 1 && $num <= 65535) ? "$num" : '8080';
 }
 
 sub _getTelnetPort {
