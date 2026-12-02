@@ -566,6 +566,10 @@ sub reset_env {
     is($HTTP_RESPONSE_CODE_READ, 1, 'HTTP success callback reads the real response status');
     ok(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(204), '2xx HTTP response is classified as successful');
     ok(!Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(503), '5xx HTTP response is classified as unsuccessful');
+
+    Plugins::MarantzHTTP::Plugin::_sendHttpRequest('http://receiver.local/failure');
+    $HTTP_CLIENTS[1]->{cb}->(bless({ code => 503 }, 'Mock::HTTPResponse'));
+    is($HTTP_RESPONSE_CODE_READ, 2, 'HTTP response callback also reads a server-error status');
     $HTTP_CLIENTS[0]->{err_cb}->($HTTP_CLIENTS[0], 'connection refused');
     ok(1, 'HTTP error callback can be invoked with a transport failure');
 
@@ -600,7 +604,7 @@ sub reset_env {
     }
     my $received = '';
     sysread($peer, $received, 128);
-    is($received, "MSSTEREO\r", 'Peer receives exactly the unwritten suffix after retry');
+    is($received, "MSSTEREO\r", 'Peer receives the complete command in order across the partial write and retry');
     close($peer);
     Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
     reset_env();
