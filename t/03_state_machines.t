@@ -47,6 +47,9 @@ our @TIMERS_SCHEDULED;
 our @TIMERS_KILLED;
 our @HTTP_REQUESTS;
 our @SELECT_REMOVED;
+our @SELECT_WRITE_CALLBACKS;
+our @HTTP_CLIENTS;
+our $HTTP_RESPONSE_CODE_READ = 0;
 
 BEGIN {
     $INC{'Slim/Plugin/Base.pm'} = __FILE__;
@@ -130,7 +133,9 @@ BEGIN {
     package Slim::Networking::SimpleAsyncHTTP;
     sub new {
         my ($cls, $cb, $err_cb, $opts) = @_;
-        return bless { cb => $cb, err_cb => $err_cb, opts => $opts }, $cls;
+        my $self = bless { cb => $cb, err_cb => $err_cb, opts => $opts }, $cls;
+        push @main::HTTP_CLIENTS, $self;
+        return $self;
     }
     sub get {
         my ($self, $url) = @_;
@@ -141,11 +146,14 @@ BEGIN {
     $INC{'Slim/Networking/Select.pm'} = __FILE__;
     package Slim::Networking::Select;
     sub addRead     {}
-    sub addWrite    {}
+    sub addWrite    { push @main::SELECT_WRITE_CALLBACKS, $_[1]; }
     sub addError    {}
     sub removeRead  { push @main::SELECT_REMOVED, 'read'; }
     sub removeWrite { push @main::SELECT_REMOVED, 'write'; }
     sub removeError { push @main::SELECT_REMOVED, 'error'; }
+
+    package Mock::HTTPResponse;
+    sub responseCode { $main::HTTP_RESPONSE_CODE_READ++; return $_[0]->{code}; }
 
     $INC{'Plugins/MarantzHTTP/Settings.pm'} = __FILE__;
     package Plugins::MarantzHTTP::Settings;
@@ -538,6 +546,61 @@ sub reset_env {
     }
 
     close($avr_sock);
+    reset_env();
+}
+
+
+# ==========================================================================
+# 4. HTTP callback handling and buffered non-blocking Telnet writes
+# ==========================================================================
+{
+    reset_env();
+
+    # Exercise the actual asynchronous HTTP success and error callbacks.
+    @HTTP_CLIENTS = ();
+    $HTTP_RESPONSE_CODE_READ = 0;
+    Plugins::MarantzHTTP::Plugin::_sendHttpRequest('http://receiver.local/test');
+    is(scalar(@HTTP_CLIENTS), 1, '_sendHttpRequest creates an async HTTP client');
+    is($HTTP_CLIENTS[0]->{opts}->{timeout}, 3, 'HTTP callback client uses the configured timeout');
+    $HTTP_CLIENTS[0]->{cb}->(bless({ code => 204 }, 'Mock::HTTPResponse'));
+    is($HTTP_RESPONSE_CODE_READ, 1, 'HTTP success callback reads the real response status');
+    ok(Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(204), '2xx HTTP response is classified as successful');
+    ok(!Plugins::MarantzHTTP::Plugin::_isSuccessfulHttpStatus(503), '5xx HTTP response is classified as unsuccessful');
+    $HTTP_CLIENTS[0]->{err_cb}->($HTTP_CLIENTS[0], 'connection refused');
+    pass('HTTP error callback can be invoked with a transport failure');
+
+    # Simulate a short write followed by EAGAIN, then writable readiness.
+    require Socket;
+    socketpair(my $peer, my $plugin_sock, Socket::AF_UNIX(), Socket::SOCK_STREAM(), Socket::PF_UNSPEC())
+        or die "socketpair failed: $!";
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, $plugin_sock, 'receiver.local', 23);
+    my $state = Plugins::MarantzHTTP::Plugin::_getTelnetTestState(1);
+    my $write_calls = 0;
+    {
+        no warnings 'redefine';
+        local *Plugins::MarantzHTTP::Plugin::_writeTelnetBytes = sub {
+            my ($sock, $payload) = @_;
+            $write_calls++;
+            if ($write_calls == 1) {
+                return 2; # emulate a short successful write
+            }
+            if ($write_calls == 2) {
+                $! = Errno::EAGAIN();
+                return undef;
+            }
+            return syswrite($sock, $payload);
+        };
+        ok(Plugins::MarantzHTTP::Plugin::_sendTelnetRaw(1, 'MSSTEREO'), 'Telnet command is accepted when only part can be written immediately');
+        is($state->{write_buffer}, "STEREO\r", 'Unwritten command suffix remains queued after short write and EAGAIN');
+        ok(scalar(@SELECT_WRITE_CALLBACKS) > 0, 'Pending Telnet bytes register a writable callback');
+        $SELECT_WRITE_CALLBACKS[-1]->();
+        is($state->{write_buffer}, '', 'Writable callback drains the remaining Telnet bytes');
+    }
+    my $received = '';
+    sysread($peer, $received, 128);
+    is($received, "REO\r", 'Peer receives exactly the unwritten suffix after retry');
+    close($peer);
+    Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
     reset_env();
 }
 
