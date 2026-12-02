@@ -75,6 +75,7 @@ unshift @INC, $plugin_root;
 
 # Lightweight LMS stubs to load and test Plugins::MarantzHTTP::Plugin directly
 our %MOCK_PREFS;
+our %MOCK_CLIENT_PREFS;
 our @MOCK_CLIENTS;
 our @TIMERS_SCHEDULED;
 our @TIMERS_KILLED;
@@ -105,8 +106,13 @@ BEGIN {
     package Slim::Utils::Prefs;
     use Exporter 'import';
     our @EXPORT = qw(preferences);
-    sub preferences { return bless {}, 'Mock::Prefs'; }
+    sub preferences { my $ns = shift || ''; return bless { ns => $ns }, 'Mock::Prefs'; }
     package Mock::Prefs;
+    sub client {
+        my ($self, $client) = @_;
+        my $id = $client ? $client->id : '';
+        return bless { ns => $self->{ns}, id => $id }, 'Mock::ClientPrefs';
+    }
     sub init {
         my ($self, $defs) = @_;
         for my $k (keys %$defs) {
@@ -122,6 +128,9 @@ BEGIN {
         $main::MOCK_PREFS{$k} = $v;
     }
     sub setChange {}
+    package Mock::ClientPrefs;
+    sub get { my ($self, $k) = @_; return $main::MOCK_CLIENT_PREFS{$self->{id}}{$k}; }
+    sub set { my ($self, $k, $v) = @_; $main::MOCK_CLIENT_PREFS{$self->{id}}{$k} = $v; }
 
     $INC{'Slim/Utils/Timers.pm'} = __FILE__;
     package Slim::Utils::Timers;
@@ -232,7 +241,17 @@ sub isPlaying          { $_[0]->{playing} ? 1 : 0 }
 sub isPaused           { $_[0]->{paused}  ? 1 : 0 }
 sub isStopped          { $_[0]->{stopped} ? 1 : 0 }
 sub volume             { my ($self, $v) = @_; $self->{vol} = $v if defined $v; return $self->{vol}; }
-sub mute               { my ($self, $m) = @_; $self->{muted} = ($m ? 1 : 0) if defined $m; return $self->{muted}; }
+sub set_mute_state     { my ($self, $m) = @_; $main::MOCK_CLIENT_PREFS{$self->{id}}{mute} = ($m ? 1 : 0); }
+sub get_mute_state     { my ($self) = @_; return $main::MOCK_CLIENT_PREFS{$self->{id}}{mute} ? 1 : 0; }
+sub mute {
+    # Real LMS Slim::Player::Player::mute() toggles/negates volume and is NEVER a getter!
+    my ($self) = @_;
+    my $m = $main::MOCK_CLIENT_PREFS{$self->{id}}{mute} ? 1 : 0;
+    my $v = ($self->{vol} || 0) * -1;
+    $v = 0 if $v < 0 && !$m;
+    $self->{vol} = $v;
+    return 1;
+}
 sub playlistLength     { scalar(@{ $_[0]->{queue} }) }
 sub playlistChangeTime { $_[0]->{change_time} }
 sub song_at            { my ($self, $idx) = @_; return $self->{queue}[$idx || 0]; }
@@ -242,7 +261,9 @@ sub execute {
         if (($cmd->[1] || '') eq 'volume' && defined $cmd->[2]) {
             $self->{vol} = $cmd->[2];
         } elsif (($cmd->[1] || '') eq 'muting' && defined $cmd->[2]) {
-            $self->{muted} = $cmd->[2] ? 1 : 0;
+            my $m = $cmd->[2] ? 1 : 0;
+            $main::MOCK_CLIENT_PREFS{$self->{id}}{mute} = $m;
+            $self->{vol} = $m ? -abs($self->{vol} || 0) : abs($self->{vol} || 0);
         }
     }
     if ($self->{on_execute}) {
@@ -556,7 +577,7 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
 
 
 # --------------------------------------------------------------------------
-# 11. Bidirectional Mute Sync (Telnet, HTTP XML, LMS mutingCallback)
+# 11. Bidirectional Mute Sync & Real-LMS Volume Regression Guards
 # --------------------------------------------------------------------------
 {
     is_deeply_hash(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MUON'),
@@ -575,8 +596,11 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     is(Plugins::MarantzHTTP::Plugin::_extractMuteFromXml('<item><Zone2Mute><value>ON</value></Zone2Mute></item>', 'Z2'),
         1, 'XML <Zone2Mute><value>ON</value></Zone2Mute> extracts 1 for Z2');
 
-    my $z1_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:31', name => 'MuteMain', vol => 42, muted => 0);
-    my $z2_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:32', name => 'MuteZ2',   vol => 25, muted => 0);
+    %MOCK_CLIENT_PREFS = ();
+    my $z1_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:31', name => 'MuteMain', vol => 42);
+    my $z2_client = Mock::Client->new(id => 'aa:bb:cc:dd:ee:32', name => 'MuteZ2',   vol => 25);
+    $z1_client->set_mute_state(0);
+    $z2_client->set_mute_state(0);
     @MOCK_CLIENTS = ($z1_client, $z2_client);
     %MOCK_PREFS = (
         ip             => '192.168.1.100',
@@ -587,17 +611,42 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
         mac_z2         => 'aa:bb:cc:dd:ee:32',
     );
 
+    # Regression: polling unmuted AVR must NEVER call $client->mute() or zero LMS volume
+    Plugins::MarantzHTTP::Plugin::_handleMarantzXmlResponse(
+        1, '<item><ZonePower><value>ON</value></ZonePower><MasterVolume><value>-38.0</value></MasterVolume><Mute><value>off</value></Mute></item>', 'MV', $z1_client
+    );
+    is($z1_client->volume(), 42, 'Unmuted XML poll preserves LMS volume 42 without calling $client->mute()');
+    is($z1_client->get_mute_state(), 0, 'Unmuted XML poll keeps LMS mute state 0');
+
+    # Subsequent LMS slider drag immediately sends MV55 to AVR (not suppressed by loop guard)
+    @HTTP_REQUESTS = ();
+    $z1_client->volume(55);
+    Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
+        client => $z1_client, cmd => ['mixer', 'volume'], str => 'mixer volume 55'
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MV55',
+        'LMS slider move to 55 after XML poll sends MV55 to AVR');
+
     # LMS -> AVR via HTTP
     @HTTP_REQUESTS = ();
-    $z1_client->mute(1);
+    $z1_client->set_mute_state(1);
     Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
         client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting 1', params => { _newvalue => 1 }
     ));
     is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MUON',
         'mutingCallback sends MUON via HTTP for Main Zone');
 
+    # Toggle without explicit 0/1 parameter reads updated server pref
     @HTTP_REQUESTS = ();
-    $z2_client->mute(0);
+    $z1_client->set_mute_state(0);
+    Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
+        client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting toggle', params => { _newvalue => 'toggle' }
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MUOFF',
+        'mutingCallback toggle reads updated server mute pref and sends MUOFF');
+
+    @HTTP_REQUESTS = ();
+    $z2_client->set_mute_state(0);
     Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
         client => $z2_client, cmd => ['mixer', 'muting'], str => 'mixer muting 0', params => { _newvalue => 0 }
     ));
@@ -617,7 +666,8 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, $plugin_sock, '192.168.1.100', 23);
 
     @HTTP_REQUESTS = ();
-    $z1_client->mute(1);
+    $z1_client->set_mute_state(1);
+    $z1_client->volume(-55);
     Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
         client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting 1', params => { _newvalue => 1 }
     ));
@@ -628,16 +678,24 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
 
     # In-flight stale Telnet MUOFF echo within 0.8s is ignored
     Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1_client, { mute => 0 }, 'telnet');
-    is($z1_client->mute(), 1, 'In-flight Telnet MUOFF echo does not unmute LMS within 0.8s');
+    is($z1_client->get_mute_state(), 1, 'In-flight Telnet MUOFF echo does not unmute LMS within 0.8s');
 
-    # AVR -> LMS via HTTP XML updates LMS mute & loop guard blocks echo back
-    @HTTP_REQUESTS = ();
+    # While AVR & LMS are both muted, XML poll with MasterVolume must NOT unmute LMS
     $MOCK_PREFS{telnet_enabled} = 0;
     Plugins::MarantzHTTP::Plugin::_setTelnetTestConnection(1, undef);
     Plugins::MarantzHTTP::Plugin::_handleMarantzXmlResponse(
-        1, '<item><ZonePower><value>ON</value></ZonePower><Mute><value>off</value></Mute></item>', 'MV', $z1_client
+        1, '<item><ZonePower><value>ON</value></ZonePower><MasterVolume><value>-25.0</value></MasterVolume><Mute><value>on</value></Mute></item>', 'MV', $z1_client
     );
-    is($z1_client->mute(), 0, 'HTTP XML <Mute>off</Mute> unmutes LMS client');
+    is($z1_client->get_mute_state(), 1, 'Muted XML poll keeps LMS muted without fighting mixer volume');
+    is($z1_client->volume(), -55, 'Muted XML poll does not overwrite negated muted volume');
+
+    # AVR -> LMS via HTTP XML unmutes LMS & loop guard blocks echo back
+    @HTTP_REQUESTS = ();
+    Plugins::MarantzHTTP::Plugin::_handleMarantzXmlResponse(
+        1, '<item><ZonePower><value>ON</value></ZonePower><MasterVolume><value>-25.0</value></MasterVolume><Mute><value>off</value></Mute></item>', 'MV', $z1_client
+    );
+    is($z1_client->get_mute_state(), 0, 'HTTP XML <Mute>off</Mute> unmutes LMS client');
+    is($z1_client->volume(), 55, 'Unmuting restores positive LMS volume 55');
 
     Plugins::MarantzHTTP::Plugin::mutingCallback(Mock::Request->new(
         client => $z1_client, cmd => ['mixer', 'muting'], str => 'mixer muting 0', params => { _newvalue => 0 }
@@ -646,9 +704,9 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
 
     # Negative volume on muted LMS client does not send MV00
     @HTTP_REQUESTS = ();
-    $z1_client->volume(-42);
+    $z1_client->volume(-55);
     Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
-        client => $z1_client, cmd => ['mixer', 'volume'], str => 'mixer volume -42'
+        client => $z1_client, cmd => ['mixer', 'volume'], str => 'mixer volume -55'
     ));
     is(scalar(@HTTP_REQUESTS), 0, 'Negative LMS volume (muted state) does not send MV00 to AVR');
 }
