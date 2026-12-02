@@ -1785,6 +1785,7 @@ sub _disconnectTelnet {
     $st->{connected}      = 0;
     $st->{connecting}     = 0;
     $st->{buffer}         = '';
+    $st->{write_buffer}   = '';
     $st->{keepalive_sent} = 0;
     $st->{backoff}        = 5 if $reset_backoff;
 }
@@ -1877,6 +1878,12 @@ sub _onTelnetWritable {
     my ($rec, $sock) = @_;
     my $st = $telnet_state{$rec};
     return unless $st && $st->{sock} && $st->{sock} == $sock;
+
+    # Once connected, writable notifications drain any queued command bytes.
+    if ($st->{connected}) {
+        _flushTelnetWriteBuffer($rec, $sock);
+        return;
+    }
 
     eval {
         require Slim::Networking::Select;
@@ -2015,6 +2022,7 @@ sub _setTelnetTestConnection {
             connected      => 1,
             connecting     => 0,
             buffer         => '',
+            write_buffer   => '',
             backoff        => 5,
             last_rx_time   => time(),
             last_tx_time   => 0,
@@ -2031,30 +2039,64 @@ sub _getTelnetTestState {
     return $telnet_state{$rec};
 }
 
+sub _writeTelnetBytes {
+    my ($sock, $payload) = @_;
+    return syswrite($sock, $payload);
+}
+
+# Flush queued Telnet bytes without blocking. A short write or EAGAIN leaves
+# the remainder queued and enables the Select write watcher for a later retry.
+sub _flushTelnetWriteBuffer {
+    my ($rec, $sock) = @_;
+    my $st = $telnet_state{$rec};
+    return 0 unless $st && $st->{sock} && $st->{sock} == $sock && $st->{connected};
+
+    require Errno;
+    local $SIG{PIPE} = 'IGNORE';
+    while (length($st->{write_buffer} || '')) {
+        my $written = eval { _writeTelnetBytes($sock, $st->{write_buffer}) };
+        if (!defined $written) {
+            return 1 if $!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR};
+            _handleTelnetDisconnect($rec, "Write error: $!");
+            return 0;
+        }
+        if ($written == 0) {
+            _handleTelnetDisconnect($rec, 'Socket write returned zero');
+            return 0;
+        }
+        substr($st->{write_buffer}, 0, $written, '');
+    }
+
+    $st->{last_tx_time} = time();
+    eval {
+        require Slim::Networking::Select;
+        Slim::Networking::Select::removeWrite($sock);
+    };
+    return 1;
+}
+
 sub _sendTelnetRaw {
     my ($rec, $cmd) = @_;
     return 0 unless defined $cmd && $cmd ne '';
     my $st = $telnet_state{$rec};
     return 0 unless $st && $st->{connected} && $st->{sock};
 
-    my $payload = "$cmd\r";
-    require Errno;
-    local $SIG{PIPE} = 'IGNORE';
-    my $written = eval { syswrite($st->{sock}, $payload) };
-    if (!defined $written) {
-        if ($!{EAGAIN} || $!{EWOULDBLOCK}) {
-            _warnLog("[TELNET] Receiver $rec: Socket write buffer full for '$cmd'. Falling back to HTTP.");
+    $st->{write_buffer} = '' unless defined $st->{write_buffer};
+    $st->{write_buffer} .= "$cmd\r";
+    my $ok = _flushTelnetWriteBuffer($rec, $st->{sock});
+    return 0 unless $ok;
+
+    if (length($st->{write_buffer})) {
+        my $sock = $st->{sock};
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::addWrite($sock, sub { _onTelnetWritable($rec, $sock); });
+        };
+        if ($@) {
+            _handleTelnetDisconnect($rec, "Unable to monitor pending write: $@");
             return 0;
         }
-        _handleTelnetDisconnect($rec, "Write error: $!");
-        return 0;
     }
-    if ($written < length($payload)) {
-        _warnLog("[TELNET] Receiver $rec: Partial Telnet write ($written/" . length($payload) . " bytes) for '$cmd'. Closing Telnet and falling back to HTTP.");
-        _handleTelnetDisconnect($rec, 'Partial write');
-        return 0;
-    }
-    $st->{last_tx_time} = time();
     return 1;
 }
 
