@@ -37,10 +37,10 @@ sub _buildPrefNames {
         push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port);
 
         for my $z (@ZONE_KEYS) {
-            my @props = qw(mac power_on source);
+            my @props = qw(mac power_on source quick_select startup_delay);
             push @props, qw(set_sound_mode_on_power sound_mode set_room_preset_on_power room_preset) if $z eq 'z1';
             push @props, qw(
-                set_volume_on_power power_volume pause_on_off_or_source resume_on_source power_off_on_idle idle_timeout
+                set_volume_on_power power_volume max_volume pause_on_off_or_source resume_on_source power_off_on_idle idle_timeout
                 play_playlist_on_power playlist_type playlist dynamic_playlist shuffle play_only_if_empty
             );
             push @names, map { "${prefix}${_}_${z}" } @props;
@@ -51,6 +51,28 @@ sub _buildPrefNames {
 
 sub prefs {
     return ($prefs, _buildPrefNames());
+}
+
+sub formatVolumeWithDb {
+    my $val = shift;
+    $val = 0 unless defined $val && $val ne '';
+    my $v = int($val);
+    $v = 0  if $v < 0;
+    $v = 98 if $v > 98;
+    my $db = $v - 80;
+    my $db_str = ($db > 0) ? "+$db dB" : "$db dB";
+    return "$v ($db_str)";
+}
+
+sub getVolumeOptions {
+    my @opts;
+    for my $v (reverse 0 .. 98) {
+        push @opts, {
+            value => "$v",
+            label => formatVolumeWithDb($v),
+        };
+    }
+    return \@opts;
 }
 
 # Standard input sources available on Marantz & Denon AVRs
@@ -122,6 +144,35 @@ sub getDefaultSourcesZ2 {
         { value => 'Z2BT',           name => 'Bluetooth' },
         { value => 'Z2TUNER',        name => 'Tuner' },
         { value => 'Z2SOURCE',       name => 'Follow Main Zone' },
+    ];
+}
+
+# Smart Select (Marantz) / Quick Select (Denon) presets
+sub getDefaultQuickSelectsZ1 {
+    return [
+        { value => 'MSSMART1', name => 'Marantz Smart Select 1 (MSSMART1)' },
+        { value => 'MSSMART2', name => 'Marantz Smart Select 2 (MSSMART2)' },
+        { value => 'MSSMART3', name => 'Marantz Smart Select 3 (MSSMART3)' },
+        { value => 'MSSMART4', name => 'Marantz Smart Select 4 (MSSMART4)' },
+        { value => 'MSQUICK1', name => 'Denon Quick Select 1 (MSQUICK1)' },
+        { value => 'MSQUICK2', name => 'Denon Quick Select 2 (MSQUICK2)' },
+        { value => 'MSQUICK3', name => 'Denon Quick Select 3 (MSQUICK3)' },
+        { value => 'MSQUICK4', name => 'Denon Quick Select 4 (MSQUICK4)' },
+        { value => 'MSQUICK5', name => 'Denon Quick Select 5 (MSQUICK5)' },
+    ];
+}
+
+sub getDefaultQuickSelectsZ2 {
+    return [
+        { value => 'Z2SMART1', name => 'Marantz Zone 2 Smart Select 1 (Z2SMART1)' },
+        { value => 'Z2SMART2', name => 'Marantz Zone 2 Smart Select 2 (Z2SMART2)' },
+        { value => 'Z2SMART3', name => 'Marantz Zone 2 Smart Select 3 (Z2SMART3)' },
+        { value => 'Z2SMART4', name => 'Marantz Zone 2 Smart Select 4 (Z2SMART4)' },
+        { value => 'Z2QUICK1', name => 'Denon Zone 2 Quick Select 1 (Z2QUICK1)' },
+        { value => 'Z2QUICK2', name => 'Denon Zone 2 Quick Select 2 (Z2QUICK2)' },
+        { value => 'Z2QUICK3', name => 'Denon Zone 2 Quick Select 3 (Z2QUICK3)' },
+        { value => 'Z2QUICK4', name => 'Denon Zone 2 Quick Select 4 (Z2QUICK4)' },
+        { value => 'Z2QUICK5', name => 'Denon Zone 2 Quick Select 5 (Z2QUICK5)' },
     ];
 }
 
@@ -622,10 +673,14 @@ sub detectReceiverAjax {
 sub beforeRender {
     my ($class, $params) = @_;
 
+    $params->{volume_options} = getVolumeOptions();
+
     for my $rec (@RECEIVERS) {
         my $rp = _recPrefix($rec);
-        $params->{"sources_${rp}z1"}      = [ @{ getDefaultSourcesZ1() } ];
-        $params->{"sources_${rp}z2"}      = [ @{ getDefaultSourcesZ2() } ];
+        $params->{"sources_${rp}z1"}       = [ @{ getDefaultSourcesZ1() } ];
+        $params->{"sources_${rp}z2"}       = [ @{ getDefaultSourcesZ2() } ];
+        $params->{"quick_selects_${rp}z1"} = [ @{ getDefaultQuickSelectsZ1() } ];
+        $params->{"quick_selects_${rp}z2"} = [ @{ getDefaultQuickSelectsZ2() } ];
         $params->{"sound_modes_${rp}z1"}  = [ @{ getDefaultSoundModesZ1() } ];
         $params->{"room_presets_${rp}z1"} = [ @{ getDefaultRoomPresetsZ1() } ];
 
@@ -792,6 +847,56 @@ sub _sanitizeSubmittedParams {
                     my $v = int($params->{$pvol_key});
                     $v = 98 if $v > 98;
                     $params->{$pvol_key} = "$v";
+                }
+            }
+
+
+            my $max_vol_key = "pref_${rp}max_volume_${z}";
+            if (defined $params->{$max_vol_key}) {
+                $params->{$max_vol_key} =~ s/^\s+|\s+$//g;
+                $params->{$max_vol_key} =~ s/[^0-9]//g;
+                if ($params->{$max_vol_key} eq '') {
+                    $params->{$max_vol_key} = '98';
+                } else {
+                    my $mv = int($params->{$max_vol_key});
+                    $mv = 98 if $mv > 98;
+                    $params->{$max_vol_key} = "$mv";
+                }
+            }
+
+            my $qs_key = "pref_${rp}quick_select_${z}";
+            if (defined $params->{$qs_key}) {
+                my $qs = uc($params->{$qs_key});
+                $qs =~ s/^\s+|\s+$//g;
+                $qs =~ s/^\?//;
+                if ($qs eq '' || $qs eq 'NONE' || $qs eq '0') {
+                    $params->{$qs_key} = '';
+                } else {
+                    if ($qs =~ /^(?:SMART|QUICK)[1-5]$/) {
+                        $qs = ($z eq 'z2' ? 'Z2' : 'MS') . $qs;
+                    }
+                    if ($z eq 'z2') {
+                        $params->{$qs_key} = ($qs =~ /^Z2(?:SMART|QUICK)[1-5]$/) ? $qs : '';
+                    } else {
+                        $params->{$qs_key} = ($qs =~ /^MS(?:SMART|QUICK)[1-5]$/) ? $qs : '';
+                    }
+                }
+            }
+
+            my $delay_key = "pref_${rp}startup_delay_${z}";
+            if (defined $params->{$delay_key}) {
+                my $dstr = $params->{$delay_key};
+                $dstr =~ s/^\s+|\s+$//g;
+                $dstr =~ s/,/./g;
+                $dstr =~ s/[^0-9.]//g;
+                if ($dstr =~ /^(\d+(?:\.\d+)?)/) {
+                    my $d = 0 + $1;
+                    $d = 0  if $d < 0;
+                    $d = 15 if $d > 15;
+                    $d = int($d * 10 + 0.5) / 10;
+                    $params->{$delay_key} = "$d";
+                } else {
+                    $params->{$delay_key} = '1.2';
                 }
             }
 

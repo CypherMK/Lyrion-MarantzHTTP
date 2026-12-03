@@ -995,5 +995,106 @@ PLUGIN_MARANTZHTTP_DYNAMIC_PL_PLACEHOLDER
 	ES	p. ej. topliedjes
 	IT	es. topliedjes
 
+PLUGIN_MARANTZHTTP_POWER_VOLUME_DESC
+	EN	Initial volume level upon power-on (0-98, shown with relative dB equivalent where 80 = 0 dB).
+	NL	Initieel volumeniveau bij inschakelen (0-98, weergegeven met relatieve dB-waarde waarbij 80 = 0 dB).
+	DE	Anfangslautstärke beim Einschalten (0-98, angezeigt mit relativem dB-Wert, wobei 80 = 0 dB).
+	FR	Niveau de volume initial à l'allumage (0-98, affiché avec équivalent dB relatif où 80 = 0 dB).
+	ES	Nivel de volumen inicial al encender (0-98, mostrado con su equivalente relativo en dB donde 80 = 0 dB).
+	IT	Livello di volume iniziale all'accensione (0-98, mostrato con equivalente dB relativo dove 80 = 0 dB).
 
+PLUGIN_MARANTZHTTP_MAX_VOLUME_LABEL
+	EN	Maximum volume limit
+	NL	Maximum volume limiet
+	DE	Maximale Lautstärkebegrenzung
+	FR	Limite de volume maximum
+	ES	Límite de volumen máximo
+	IT	Limite di volume massimo
 
+PLUGIN_MARANTZHTTP_MAX_VOLUME_DESC
+	EN	Safety ceiling for this zone (0-98 / -80 dB to +18 dB). Prevents LMS volume changes and power-on volume from exceeding this level.
+	NL	Veiligheidsplafond voor deze zone (0-98 / -80 dB t/m +18 dB). Voorkomt dat LMS-volumewijzigingen en het inschakelvolume dit niveau overschrijden.
+	DE	Sicherheitsgrenze für diese Zone (0-98 / -80 dB bis +18 dB). Verhindert, dass LMS-Lautstärkeänderungen und Einschaltlautstärke diesen Wert überschreiten.
+	FR	Plafond de sécurité pour cette zone (0-98 / -80 dB à +18 dB). Empêche les changements de volume LMS et le volume d'allumage de dépasser ce niveau.
+	ES	Límite de seguridad para esta zona (0-98 / -80 dB a +18 dB). Evita que los cambios de volumen de LMS y el volumen de encendido superen este nivel.
+	IT	Limite di sicurezza per questa zona (0-98 / -80 dB a +18 dB). Impedisce alle modifiche del volume LMS e al volume di accensione di superare questo livello.
+
+PLUGIN_MARANTZHTTP_MAX_VOLUME_CLAMP_NOTE
+	EN	Clamped to max volume
+	NL	Begrensd tot max volume
+	DE	Auf Max-Lautstärke begrenzt
+	FR	Limité au volume max
+	ES	Limitado al volumen máx
+	IT	Limitato al volume max
+
+PLUGIN_MARANTZHTTP_QUICK_SELECT_LABEL
+	EN	Smart Select / Quick Select preset
+	NL	Smart Select / Quick Select voorkeuze
+	DE	Smart Select / Quick Select Preset
+	FR	Préréglage Smart Select / Quick Select
+	ES	Preajuste Smart Select / Quick Select
+	IT	Preset Smart Select / Quick Select
+
+PLUGIN_MARANTZHTTP_QUICK_SELECT_NONE
+	EN	Disabled (use Input Source above)
+	NL	Uitgeschakeld (gebruik Ingangsbron hierboven)
+	DE	Deaktiviert (Eingangsquelle oben verwenden)
+	FR	Désactivé (utiliser la source d'entrée ci-dessus)
+	ES	Desactivado (usar la fuente de entrada superior)
+	IT	Disattivato (usa la sorgente di ingresso sopra)
+
+PLUGIN_MARANTZHTTP_QUICK_SELECT_DESC
+	EN	Optional: recall a stored Smart Select (Marantz: MSSMART1-4) or Quick Select (Denon: MSQUICK1-5) preset instead of switching only the input source upon power-on. Keep the matching Input Source selected above for fail-safe source detection.
+	NL	Optioneel: roep een opgeslagen Smart Select (Marantz: MSSMART1-4) of Quick Select (Denon: MSQUICK1-5) voorkeuze op in plaats van alleen de ingangsbron te schakelen bij het inschakelen. Laat de bijbehorende Ingangsbron hierboven correct gekozen voor fail-safe bronherkenning.
+	DE	Optional: Ruft ein gespeichertes Smart Select (Marantz: MSSMART1-4) oder Quick Select (Denon: MSQUICK1-5) Preset statt nur der Eingangsquelle beim Einschalten auf. Die passende Eingangsquelle oben weiterhin korrekt ausgewählt lassen.
+	FR	Optionnel : rappelle un préréglage Smart Select (Marantz : MSSMART1-4) ou Quick Select (Denon : MSQUICK1-5) au lieu de basculer uniquement la source d'entrée à l'allumage. Gardez la source d'entrée correspondante ci-dessus pour la détection fail-safe.
+	ES	Opcional: activa un preajuste Smart Select (Marantz: MSSMART1-4) o Quick Select (Denon: MSQUICK1-5) al encender en lugar de cambiar solo la entrada. Mantenga seleccionada arriba la fuente de entrada correspondiente para la detección fail-safe.
+	IT	Opzionale: richiama un preset Smart Select (Marantz: MSSMART1-4) o Quick Select (Denon: MSQUICK1-5) all'accensione anziché cambiare solo l'ingresso. Mantieni selezionata sopra la sorgente corrispondente per il rilevamento fail-safe.
+
+PLUGIN_MARANTZHTTP_STARTUP_DELAY_LABEL
+	EN	Startup command delay (sec.)
+	NL	Opstartvertraging commando's (sec.)
+	DE	Einschaltverzögerung Befehle (Sek.)
+	FR	Délai des commandes au démarrage (sec.)
+	ES	Retardo de comandos al iniciar (seg.)
+	IT	Ritardo comandi all'avvio (sec.)
+
+PLUGIN_MARANTZHTTP_STARTUP_DELAY_DESC
+	EN	Wait time in seconds (0 to 15, default 1.2) after powering on from standby before sending Input Source / Smart Select, sound mode, room preset, and startup volume. Increase this if your receiver boots slowly.
+	NL	Wachttijd in seconden (0 t/m 15, standaard 1.2) na het inschakelen uit standby voordat de ingangsbron / Smart Select, geluidsmodus, kamercorrectie en startvolume worden verzonden. Verhoog deze waarde als uw receiver langzaam opstart.
+	DE	Wartezeit in Sekunden (0 bis 15, Standard 1.2) nach dem Einschalten aus dem Standby, bevor Eingangsquelle / Smart Select, Klangmodus, Raumkorrektur und Startlautstärke gesendet werden. Erhöhen Sie diesen Wert bei langsam startenden Receivern.
+	FR	Temps d'attente en secondes (0 à 15, défaut 1.2) après la sortie de veille avant d'envoyer la source / Smart Select, le mode audio, la calibration et le volume initial. Augmentez cette valeur si votre ampli démarre lentement.
+	ES	Tiempo de espera en segundos (0 a 15, por defecto 1.2) tras encender desde espera antes de enviar entrada / Smart Select, modo de sonido, calibración y volumen inicial. Aumente este valor si su receptor tarda en iniciar.
+	IT	Tempo di attesa in secondi (0 a 15, predefinito 1.2) dopo l'accensione dallo standby prima di inviare ingresso / Smart Select, modalità audio, calibrazione e volume iniziale. Aumenta questo valore se il ricevitore si avvia lentamente.
+
+PLUGIN_MARANTZHTTP_SECONDS_UNIT
+	EN	sec. (0-15)
+	NL	sec. (0-15)
+	DE	Sek. (0-15)
+	FR	sec. (0-15)
+	ES	seg. (0-15)
+	IT	sec. (0-15)
+
+PLUGIN_MARANTZHTTP_QUICK_SELECT_SRC_HINT
+	EN	only for auto-pause: select the same source saved in Smart/Quick Select
+	NL	alleen voor auto-pauze: kies dezelfde bron uit uw Smart/Quick Select
+	DE	nur für Auto-Pause: dieselbe Quelle aus Ihrem Smart/Quick Select wählen
+	FR	pour pause auto : choisissez la même source que dans votre Smart/Quick Select
+	ES	solo para autopausa: elija la misma fuente de su Smart/Quick Select
+	IT	solo per autopausa: scegli la stessa sorgente del tuo Smart/Quick Select
+
+PLUGIN_MARANTZHTTP_QUICK_SELECT_OVERRIDE_HINT_Z1
+	EN	Tip: disable Sound Mode, Dirac/Audyssey and Power-On Volume below if Smart/Quick Select should manage these itself.
+	NL	Tip: schakel Geluidsmodus, Dirac/Audyssey en Inschakelvolume hieronder uit als Smart/Quick Select dit zelf regelt.
+	DE	Tipp: Deaktivieren Sie Klangmodus, Dirac/Audyssey und Einschaltlautstärke unten, wenn Smart/Quick Select dies selbst steuern soll.
+	FR	Astuce : désactivez Mode audio, Dirac/Audyssey et Volume à l'allumage ci-dessous si Smart/Quick Select les gère déjà.
+	ES	Consejo: desactive Modo de sonido, Dirac/Audyssey y Volumen al encender abajo si Smart/Quick Select ya los controla.
+	IT	Suggerimento: disattiva Modalità audio, Dirac/Audyssey e Volume all'accensione qui sotto se Smart/Quick Select li gestisce già.
+
+PLUGIN_MARANTZHTTP_QUICK_SELECT_OVERRIDE_HINT_Z2
+	EN	Tip: disable Power-On Volume below if Smart/Quick Select should manage the volume itself.
+	NL	Tip: schakel Inschakelvolume hieronder uit als Smart/Quick Select dit zelf regelt.
+	DE	Tipp: Deaktivieren Sie Einschaltlautstärke unten, wenn Smart/Quick Select die Lautstärke selbst steuern soll.
+	FR	Astuce : désactivez Volume à l'allumage ci-dessous si Smart/Quick Select le gère déjà.
+	ES	Consejo: desactive Volumen al encender abajo si Smart/Quick Select ya lo controla.
+	IT	Suggerimento: disattiva Volume all'accensione qui sotto se Smart/Quick Select lo gestisce già.

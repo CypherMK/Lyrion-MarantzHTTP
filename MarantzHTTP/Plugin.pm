@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.3.2';
+our $VERSION = '2.4.0';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -33,12 +33,15 @@ my %ZONE_DEFAULTS = (
         mac                      => '',
         power_on                 => 1,
         source                   => 'SISAT/CBL',
+        quick_select             => '',
+        startup_delay            => '1.2',
         set_sound_mode_on_power  => 0,
         sound_mode               => '',
         set_room_preset_on_power => 0,
         room_preset              => '',
         set_volume_on_power      => 1,
         power_volume             => 40,
+        max_volume               => 98,
         pause_on_off_or_source   => 1,
         resume_on_source         => 1,
         power_off_on_idle        => 0,
@@ -54,8 +57,11 @@ my %ZONE_DEFAULTS = (
         mac                    => '',
         power_on               => 0,
         source                 => 'Z2NET',
+        quick_select           => '',
+        startup_delay          => '1.2',
         set_volume_on_power    => 0,
         power_volume           => 30,
+        max_volume             => 98,
         pause_on_off_or_source => 0,
         resume_on_source       => 0,
         power_off_on_idle      => 0,
@@ -113,8 +119,8 @@ sub _allChangePrefKeys {
         push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port ip port);
         for my $zone (@ZONES) {
             my @props = qw(
-                mac power_on source
-                set_volume_on_power power_volume
+                mac power_on source quick_select startup_delay
+                set_volume_on_power power_volume max_volume
                 pause_on_off_or_source resume_on_source
                 play_playlist_on_power playlist_type playlist dynamic_playlist shuffle play_only_if_empty
                 power_off_on_idle idle_timeout
@@ -224,6 +230,56 @@ sub _getReceiverPref {
 sub _getZonePref {
     my ($rec, $zone, $prop) = @_;
     return $prefs->get(_zonePrefKey($rec, $zone, $prop));
+}
+
+sub _getZoneMaxVolume {
+    my ($rec, $zone) = @_;
+    my $raw = _getZonePref($rec, $zone, 'max_volume');
+    return 98 unless defined $raw && $raw ne '';
+    my $max = int($raw);
+    $max = 0  if $max < 0;
+    $max = 98 if $max > 98;
+    return $max;
+}
+
+sub _getZoneStartupDelay {
+    my ($rec, $zone) = @_;
+    my $raw = _getZonePref($rec, $zone, 'startup_delay');
+    return 1.2 unless defined $raw && $raw ne '';
+    my $s = "$raw";
+    $s =~ s/^\s+|\s+$//g;
+    $s =~ s/,/./g;
+    return 1.2 unless $s =~ /^\d+(?:\.\d+)?$/;
+    my $val = 0 + $s;
+    $val = 0  if $val < 0;
+    $val = 15 if $val > 15;
+    $val = int($val * 10 + 0.5) / 10;
+    return $val;
+}
+
+sub _getZoneStartupGraceSec {
+    my ($rec, $zone) = @_;
+    my $delay = _getZoneStartupDelay($rec, $zone);
+    my $grace = int($delay + 6 + 0.999);
+    return $grace > 8 ? $grace : 8;
+}
+
+sub _getZoneFailSafeGraceSec {
+    my ($rec, $zone) = @_;
+    my $delay = _getZoneStartupDelay($rec, $zone);
+    my $grace = int($delay + 12 + 0.999);
+    return $grace > 15 ? $grace : 15;
+}
+
+sub _formatQuickSelectCmd {
+    my ($raw, $zone) = @_;
+    my $cmd = _cleanCmdParam($raw);
+    return '' if $cmd eq '' || $cmd eq '0';
+    $cmd = uc($cmd);
+    if ($cmd =~ /^(?:SMART|QUICK)\d+$/) {
+        $cmd = (($zone && $zone eq 'Z2') ? 'Z2' : 'MS') . $cmd;
+    }
+    return $cmd;
 }
 
 sub _getTargetIp {
@@ -821,10 +877,18 @@ sub ensurePowerAndSource {
     my $power_cmd        = $power_on_enabled ? ($zone eq 'Z2' ? 'Z2ON' : 'ZMON') : undef;
     my $source_cmd       = _getZonePref($rec, $zone, 'source') || ($zone eq 'Z2' ? 'Z2NET' : 'SISAT/CBL');
     my $vol              = (!$is_already_on && _getZonePref($rec, $zone, 'set_volume_on_power')) ? _getZonePref($rec, $zone, 'power_volume') : undef;
+    if (defined $vol && $vol ne '') {
+        my $max_vol = _getZoneMaxVolume($rec, $zone);
+        $vol = int($vol);
+        $vol = 0        if $vol < 0;
+        $vol = $max_vol if $vol > $max_vol;
+    }
     my $sm_log           = ($zone eq 'MV' && _getZonePref($rec, $zone, 'set_sound_mode_on_power')) ? _formatSoundModeCmd(_getZonePref($rec, $zone, 'sound_mode')) : 'DISABLED';
+    my $qs_log           = _formatQuickSelectCmd(_getZonePref($rec, $zone, 'quick_select'), $zone) || 'NONE';
+    my $delay_log        = _getZoneStartupDelay($rec, $zone);
 
-    _infoLog(sprintf("[TRIGGER] Ensuring Power & Source for Receiver %d Zone %s ('%s') | Reason: %s | PowerCmd: %s | Source: %s | SoundMode: %s | InitialVol: %s | AVR: %s",
-        $rec, $zone, $client_name, $reason || 'Play Trigger', $power_cmd // 'NONE', $source_cmd // 'NONE', $sm_log || 'DISABLED', defined $vol ? $vol : 'PRESERVED', $is_already_on ? 'ON' : 'STANDBY/UNKNOWN'));
+    _infoLog(sprintf("[TRIGGER] Ensuring Power & Source for Receiver %d Zone %s ('%s') | Reason: %s | PowerCmd: %s | Source: %s | QuickSelect: %s | Delay: %.1fs | SoundMode: %s | InitialVol: %s | AVR: %s",
+        $rec, $zone, $client_name, $reason || 'Play Trigger', $power_cmd // 'NONE', $source_cmd // 'NONE', $qs_log, $delay_log, $sm_log || 'DISABLED', defined $vol ? $vol : 'PRESERVED', $is_already_on ? 'ON' : 'STANDBY/UNKNOWN'));
 
     _sendPowerSourceAndVolume($rec, $ip, $port, $power_cmd, $source_cmd, $zone, $vol, $client, $is_already_on);
 }
@@ -919,7 +983,10 @@ sub _sendPowerSourceAndVolume {
     $zone_pending_timers{$state_key} = [];
     $last_startup_dispatch_time{$state_key} = $now;
 
-    my $max_audio_setup_delay = $is_already_on ? 0.0 : 1.2;
+    my $startup_delay         = _getZoneStartupDelay($rec, $zone);
+    my $base_delay            = $is_already_on ? 0.0 : $startup_delay;
+    my $max_audio_setup_delay = $base_delay;
+    my $quick_cmd             = _formatQuickSelectCmd(_getZonePref($rec, $zone, 'quick_select'), $zone);
 
     # 1. Power ON command
     if (my $cleaned_power = _cleanCmdParam($power_cmd)) {
@@ -927,26 +994,40 @@ sub _sendPowerSourceAndVolume {
         _sendReceiverCommand($rec, $ip, $port, $cleaned_power, 'Power On');
     }
 
-    # 2. Source Switch command: ALWAYS send!
-    if (my $cleaned_source = _cleanCmdParam($source_cmd)) {
+    # 2. Smart Select / Quick Select OR Input Source Switch
+    my $cleaned_source = _cleanCmdParam($source_cmd);
+    my $select_cmd     = $quick_cmd || $cleaned_source;
+    my $select_label   = $quick_cmd ? 'Smart/Quick Select' : 'Source Switch';
+
+    if ($select_cmd) {
         if ($is_already_on) {
-            _debugLog("[ACTION OUT] Receiver $rec already ON. Dispatching Source Switch immediately: $cleaned_source");
-            _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
-            _scheduleZoneTimer($state_key, $now + 0.8, sub {
-                _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch: $cleaned_source");
-                _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
-            });
+            _debugLog("[ACTION OUT] Receiver $rec already ON. Dispatching $select_label immediately: $select_cmd");
+            _sendReceiverCommand($rec, $ip, $port, $select_cmd, $select_label);
+            if (!$quick_cmd) {
+                _scheduleZoneTimer($state_key, $now + 0.8, sub {
+                    _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch: $select_cmd");
+                    _sendReceiverCommand($rec, $ip, $port, $select_cmd, 'Source Switch');
+                });
+            }
         } else {
-            _debugLog("[ACTION OUT] Receiver $rec waking from standby. Scheduling Source Switch: $cleaned_source (+1.2s and +3.2s retry)");
-            _scheduleZoneTimer($state_key, $now + 1.2, sub {
-                _debugLog("[ACTION OUT] Receiver $rec: Dispatching Source Switch command: $cleaned_source");
-                _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
+            if ($quick_cmd) {
+                _debugLog(sprintf("[ACTION OUT] Receiver %d waking from standby. Scheduling %s: %s (+%.1fs)",
+                    $rec, $select_label, $select_cmd, $base_delay));
+            } else {
+                _debugLog(sprintf("[ACTION OUT] Receiver %d waking from standby. Scheduling %s: %s (+%.1fs and +%.1fs retry)",
+                    $rec, $select_label, $select_cmd, $base_delay, $base_delay + 2.0));
+            }
+            _scheduleZoneTimer($state_key, $now + $base_delay, sub {
+                _debugLog("[ACTION OUT] Receiver $rec: Dispatching $select_label command: $select_cmd");
+                _sendReceiverCommand($rec, $ip, $port, $select_cmd, $select_label);
             });
-            _scheduleZoneTimer($state_key, $now + 3.2, sub {
-                _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch after power-up: $cleaned_source");
-                _sendReceiverCommand($rec, $ip, $port, $cleaned_source, 'Source Switch');
-            });
-            $max_audio_setup_delay = 1.2 if $max_audio_setup_delay < 1.2;
+            if (!$quick_cmd) {
+                _scheduleZoneTimer($state_key, $now + $base_delay + 2.0, sub {
+                    _debugLog("[ACTION OUT] Receiver $rec: Re-confirming Source Switch after power-up: $select_cmd");
+                    _sendReceiverCommand($rec, $ip, $port, $select_cmd, 'Source Switch');
+                });
+            }
+            $max_audio_setup_delay = $base_delay if $max_audio_setup_delay < $base_delay;
         }
     }
 
@@ -954,45 +1035,49 @@ sub _sendPowerSourceAndVolume {
     if ($zone eq 'MV' && !$is_already_on) {
         my $sound_mode_cmd = _formatSoundModeCmd(_getZonePref($rec, $zone, 'sound_mode'));
         if (_getZonePref($rec, $zone, 'set_sound_mode_on_power') && $sound_mode_cmd) {
-            _debugLog("[ACTION OUT] Receiver $rec: Scheduling initial power-on Sound Mode command: $sound_mode_cmd (+1500ms delay)");
-            _scheduleZoneTimer($state_key, $now + 1.5, sub {
+            my $sm_delay = $base_delay + 0.3;
+            _debugLog(sprintf("[ACTION OUT] Receiver %d: Scheduling initial power-on Sound Mode command: %s (+%.1fs delay)", $rec, $sound_mode_cmd, $sm_delay));
+            _scheduleZoneTimer($state_key, $now + $sm_delay, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Executing delayed Sound Mode command on power-on: $sound_mode_cmd");
                 _sendSoundModeCommand($ip, $port, $sound_mode_cmd, $zone, $rec);
             });
-            $max_audio_setup_delay = 1.5 if $max_audio_setup_delay < 1.5;
+            $max_audio_setup_delay = $sm_delay if $max_audio_setup_delay < $sm_delay;
         }
 
         my $room_preset_cmd = _formatRoomPresetCmd(_getZonePref($rec, $zone, 'room_preset'));
         if (_getZonePref($rec, $zone, 'set_room_preset_on_power') && $room_preset_cmd) {
-            _debugLog("[ACTION OUT] Receiver $rec: Scheduling initial power-on Dirac/Audyssey Preset command: $room_preset_cmd (+1800ms delay)");
-            _scheduleZoneTimer($state_key, $now + 1.8, sub {
+            my $rp_delay = $base_delay + 0.6;
+            _debugLog(sprintf("[ACTION OUT] Receiver %d: Scheduling initial power-on Dirac/Audyssey Preset command: %s (+%.1fs delay)", $rec, $room_preset_cmd, $rp_delay));
+            _scheduleZoneTimer($state_key, $now + $rp_delay, sub {
                 _debugLog("[ACTION OUT] Receiver $rec: Executing delayed Dirac/Audyssey Preset command on power-on: $room_preset_cmd");
                 _sendRoomPresetCommand($ip, $port, $room_preset_cmd, $zone, $rec);
             });
-            $max_audio_setup_delay = 1.8 if $max_audio_setup_delay < 1.8;
+            $max_audio_setup_delay = $rp_delay if $max_audio_setup_delay < $rp_delay;
         }
     }
 
     # 3. Initial Volume (only on initial power-on from Standby/Off)
     if (!$is_already_on && defined $initial_volume && $initial_volume ne '') {
         my $vol = int($initial_volume);
-        $vol = 0  if $vol < 0;
-        $vol = 98 if $vol > 98;
+        $vol = 0 if $vol < 0;
+        my $max_vol = _getZoneMaxVolume($rec, $zone);
+        $vol = $max_vol if $vol > $max_vol;
         my $vol_cmd = ($zone eq 'Z2' ? 'Z2' : 'MV') . sprintf("%02d", $vol);
+        my $vol_delay = $base_delay + 0.9;
 
-        _debugLog("[ACTION OUT] Receiver $rec: Scheduling Power-On Volume: $vol_cmd (+2100ms delay)");
-        _scheduleZoneTimer($state_key, $now + 2.1, sub {
+        _debugLog(sprintf("[ACTION OUT] Receiver %d: Scheduling Power-On Volume: %s (+%.1fs delay)", $rec, $vol_cmd, $vol_delay));
+        _scheduleZoneTimer($state_key, $now + $vol_delay, sub {
             _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-On Volume command: $vol_cmd");
             _sendReceiverCommand($rec, $ip, $port, $vol_cmd, 'Power-On Volume');
-            _applyLmsVolumeSync($client, $vol, $now + 3.6, "[MIXER SYNC] Aligning LMS mixer volume to $vol for client");
+            _applyLmsVolumeSync($client, $vol, $now + $vol_delay + 1.5, "[MIXER SYNC] Aligning LMS mixer volume to $vol for client");
         });
-        $max_audio_setup_delay = 2.1 if $max_audio_setup_delay < 2.1;
+        $max_audio_setup_delay = $vol_delay if $max_audio_setup_delay < $vol_delay;
     }
 
     # 4. Startup Playlist Autoplay on Receiver Power-ON (scheduled strictly after source/mode/preset/volume)
     if (!$is_already_on && $power_cmd) {
         my $autoplay_delay = $max_audio_setup_delay + 0.4;
-        $autoplay_delay = 1.6 if $autoplay_delay < 1.6;
+        $autoplay_delay = 0.4 if $autoplay_delay < 0.4;
         _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Plugin Power-On Command", $autoplay_delay);
     }
 }
@@ -1310,8 +1395,14 @@ sub volumeCallback {
     my $client_name = _clientName($client);
 
     if ($syncing_clients{$mac}) {
-        _debugLog("[MIXER LOOP GUARD] Volume change for $mac suppressed (originates from Marantz sync).");
-        return;
+        my $cur_raw = $client->volume();
+        my ($s_rec, $s_zone) = getClientBinding($client);
+        if ($s_rec && $s_zone && _getReceiverPref($s_rec, 'sync_volume') && defined($cur_raw) && int($cur_raw) > _getZoneMaxVolume($s_rec, $s_zone)) {
+            _debugLog("[MIXER LOOP GUARD] Volume $cur_raw exceeds zone max during sync window; enforcing clamp.");
+        } else {
+            _debugLog("[MIXER LOOP GUARD] Volume change for $mac suppressed (originates from Marantz sync).");
+            return;
+        }
     }
 
     my ($rec, $zone) = getClientBinding($client);
@@ -1330,9 +1421,20 @@ sub volumeCallback {
     my $volume = int($raw_vol);
     $volume = 98 if $volume > 98;
 
+    my $max_vol = _getZoneMaxVolume($rec, $zone);
+    my $clamped = 0;
+    if ($volume > $max_vol) {
+        _infoLog("[MAX VOLUME] Receiver $rec Zone $zone clamping LMS volume $volume -> $max_vol for '$client_name'.");
+        $volume  = $max_vol;
+        $clamped = 1;
+    }
+
     my $now = time();
     if (defined $last_marantz_synced_vol{$mac} && $last_marantz_synced_vol{$mac} == $volume && ($now - ($last_marantz_vol_sync_time{$mac} || 0) < 3)) {
         _debugLog("[MIXER ECHO GUARD] Volume $volume matches recent Marantz sync, suppressing echo back to AVR.");
+        if ($clamped) {
+            _applyLmsVolumeSync($client, $max_vol, _hiresTime() + 1.5, "[MAX VOLUME] Clamping LMS mixer volume to $max_vol for");
+        }
         return;
     }
 
@@ -1340,6 +1442,9 @@ sub volumeCallback {
     my $port = _getTargetPort($rec);
     unless ($ip) {
         _debugLog("[VOLUME] Receiver $rec IP not configured, skipping volume sync for '$client_name'");
+        if ($clamped) {
+            _applyLmsVolumeSync($client, $max_vol, _hiresTime() + 1.5, "[MAX VOLUME] Clamping LMS mixer volume to $max_vol for");
+        }
         return;
     }
 
@@ -1348,8 +1453,12 @@ sub volumeCallback {
     $last_lms_vol_tx{"$rec:$zone"} = { vol => $volume, time => _hiresTime() };
 
     my $transport = _sendReceiverCommand($rec, $ip, $port, $vol_cmd, 'Volume Sync', { quiet_log => 1 });
+    if ($clamped) {
+        _applyLmsVolumeSync($client, $max_vol, _hiresTime() + 1.5, "[MAX VOLUME] Clamping LMS mixer volume to $max_vol for");
+    }
     return unless $transport;
     _infoLog("[VOLUME OUT] LMS '$client_name' ($volume) -> Receiver $rec (Zone $zone) via " . uc($transport) . ": $vol_cmd");
+
 }
 
 # --------------------------------------------------------------------------
@@ -2007,6 +2116,15 @@ sub _setTelnetTestConnection {
     }
 }
 
+sub _resetTestPowerDebounce {
+    my $state_key = shift;
+    if ($state_key) {
+        delete $last_poweron_time{$state_key};
+    } else {
+        %last_poweron_time = ();
+    }
+}
+
 sub _getTelnetTestState {
     my $rec = shift || 1;
     return $telnet_state{$rec};
@@ -2117,10 +2235,11 @@ sub parseTelnetLine {
         return { zone => 'MV', input => $src } if $src ne '';
     }
 
-    # Main Zone Surround / Sound Mode
+    # Main Zone Surround / Sound Mode (ignore Smart/Quick Select preset echoes)
     if ($u =~ /^MS([A-Z0-9\/ _:+.-]+)$/) {
         my $mode = $1;
         $mode =~ s/^\s+|\s+$//g;
+        return undef if $mode =~ /^(?:SMART|QUICK)\d*$/;
         return { zone => 'MV', surround => $mode } if $mode ne '';
     }
 
@@ -2327,8 +2446,9 @@ sub _evaluateFailSafeState {
     if (_getZonePref($rec, $zone, 'pause_on_off_or_source') && $client->isPlaying()) {
         my $now        = time();
         my $last_start = $last_poweron_time{$state_key} || 0;
-        if ($now - $last_start < 15) {
-            my $rem = 15 - ($now - $last_start);
+        my $fail_safe_grace = _getZoneFailSafeGraceSec($rec, $zone);
+        if ($now - $last_start < $fail_safe_grace) {
+            my $rem = $fail_safe_grace - ($now - $last_start);
             _debugLog(sprintf("[FAIL-SAFE GRACE PERIOD] Receiver %d Zone %s: Playback transition in progress (%ds grace remaining). Auto-pause suppressed.", $rec, $zone, $rem));
             $mismatch_counter{$state_key} = 0;
             return;
@@ -2450,7 +2570,8 @@ sub _applyMarantzZoneState {
     my $power_turned_off = (defined $raw_power && $prev_power eq 'ON' && $is_standby) ? 1 : 0;
 
     my $now_hires        = _hiresTime();
-    my $in_startup_grace = ($last_startup_dispatch_time{$state_key} && ($now_hires - $last_startup_dispatch_time{$state_key} < 8)) ? 1 : 0;
+    my $startup_grace    = _getZoneStartupGraceSec($rec, $zone);
+    my $in_startup_grace = ($last_startup_dispatch_time{$state_key} && ($now_hires - $last_startup_dispatch_time{$state_key} < $startup_grace)) ? 1 : 0;
 
     if ($power_turned_on) {
         if ($in_startup_grace) {
@@ -2460,11 +2581,14 @@ sub _applyMarantzZoneState {
             $last_startup_dispatch_time{$state_key} = $now_hires;
 
             if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
-                if (my $src_cmd = _cleanCmdParam($configured_source)) {
+                my $qs_cmd  = _formatQuickSelectCmd(_getZonePref($rec, $zone, 'quick_select'), $zone);
+                my $sel_cmd = $qs_cmd || _cleanCmdParam($configured_source);
+                my $sel_lbl = $qs_cmd ? 'Smart/Quick Select' : 'Source Switch';
+                if ($sel_cmd) {
                     my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
                     if ($ip) {
-                        _infoLog("[POWER EVENT] Receiver $rec: Ingangsbron bekrachtigen: $src_cmd");
-                        _sendCommand($ip, $port, $src_cmd, 'Source Switch', $rec);
+                        _infoLog("[POWER EVENT] Receiver $rec: $sel_lbl bekrachtigen: $sel_cmd");
+                        _sendCommand($ip, $port, $sel_cmd, $sel_lbl, $rec);
                     }
                 }
             }

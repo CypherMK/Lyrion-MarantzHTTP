@@ -711,5 +711,258 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     is(scalar(@HTTP_REQUESTS), 0, 'Negative LMS volume (muted state) does not send MV00 to AVR');
 }
 
+# ============================================================================
+# 9. Per-Receiver & Per-Zone Max Volume Limit
+# ============================================================================
+{
+    Plugins::MarantzHTTP::Plugin::shutdownPlugin();
+    %MOCK_PREFS = ();
+    %MOCK_CLIENT_PREFS = ();
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS = ();
+    my $r1_z1 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:71', name => 'R1Main', vol => 30);
+    my $r1_z2 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:72', name => 'R1Zone2', vol => 25);
+    my $r2_z1 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:73', name => 'R2Main', vol => 35);
+    @MOCK_CLIENTS = ($r1_z1, $r1_z2, $r2_z1);
+
+    $MOCK_PREFS{ip}               = '192.168.1.100';
+    $MOCK_PREFS{port}             = '8080';
+    $MOCK_PREFS{sync_volume}      = 1;
+    $MOCK_PREFS{mac_z1}           = 'aa:bb:cc:dd:ee:71';
+    $MOCK_PREFS{mac_z2}           = 'aa:bb:cc:dd:ee:72';
+    $MOCK_PREFS{max_volume_z1}    = 65;
+    $MOCK_PREFS{max_volume_z2}    = 50;
+    $MOCK_PREFS{r2_enabled}       = 1;
+    $MOCK_PREFS{r2_ip}            = '192.168.1.101';
+    $MOCK_PREFS{r2_port}          = '8080';
+    $MOCK_PREFS{r2_sync_volume}   = 1;
+    $MOCK_PREFS{r2_mac_z1}        = 'aa:bb:cc:dd:ee:73';
+    $MOCK_PREFS{r2_max_volume_z1} = 70;
+
+    my %ck = map { $_ => 1 } Plugins::MarantzHTTP::Plugin::_allChangePrefKeys();
+    for my $k (qw(max_volume_z1 max_volume_z2 r2_max_volume_z1 r2_max_volume_z2)) {
+        ok($ck{$k}, "_allChangePrefKeys includes $k");
+    }
+
+    # R1 Z1 clamped to 65
+    @HTTP_REQUESTS = ();
+    @TIMERS_SCHEDULED = ();
+    $r1_z1->volume(82);
+    Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
+        client => $r1_z1, cmd => ['mixer', 'volume'], str => 'mixer volume 82'
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MV65', 'R1 Z1 volumeCallback clamps 82 -> MV65');
+    is($r1_z1->volume(), 65, 'R1 Z1 LMS volume snapped back to max 65');
+
+    # Expire the 1.5s sync unlock timer, keeping the 3s echo guard active at 65
+    for my $t (@TIMERS_SCHEDULED) {
+        $t->{sub}->() if $t->{active};
+    }
+
+    # Echo guard still suppresses redundant AVR call when already at 65, while snapping slider back
+    @HTTP_REQUESTS = ();
+    $r1_z1->volume(84);
+    Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
+        client => $r1_z1, cmd => ['mixer', 'volume'], str => 'mixer volume 84'
+    ));
+    is(scalar(@HTTP_REQUESTS), 0, 'Echo guard suppresses duplicate MV65 to AVR when already synced at max');
+    is($r1_z1->volume(), 65, 'Slider still snapped back to 65 even when AVR call suppressed');
+
+    # R1 Z2 clamped to 50 independently
+    @HTTP_REQUESTS = ();
+    $r1_z2->volume(75);
+    Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
+        client => $r1_z2, cmd => ['mixer', 'volume'], str => 'mixer volume 75'
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z250', 'R1 Z2 volumeCallback clamps 75 -> Z250');
+    is($r1_z2->volume(), 50, 'R1 Z2 LMS volume snapped back to max 50');
+
+    # R2 Z1 clamped to 70 independently
+    @HTTP_REQUESTS = ();
+    $r2_z1->volume(88);
+    Plugins::MarantzHTTP::Plugin::volumeCallback(Mock::Request->new(
+        client => $r2_z1, cmd => ['mixer', 'volume'], str => 'mixer volume 88'
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.101:8080/goform/formiPhoneAppDirect.xml?MV70', 'R2 Z1 volumeCallback clamps 88 -> MV70');
+    is($r2_z1->volume(), 70, 'R2 Z1 LMS volume snapped back to max 70');
+
+    # Power-on initial volume clamped to zone max_volume (ensure receiver starts from STANDBY)
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $r1_z1, { power => 'STANDBY' }, 'http');
+    $MOCK_PREFS{set_volume_on_power_z1} = 1;
+    $MOCK_PREFS{power_volume_z1}        = 75;
+    $MOCK_PREFS{max_volume_z1}          = 60;
+    $MOCK_PREFS{power_on_z1}            = 1;
+    $MOCK_PREFS{source_z1}              = 'SISAT/CBL';
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    Plugins::MarantzHTTP::Plugin::ensurePowerAndSource($r1_z1, 1, 'MV', 'Max Volume Power-On Test');
+    @HTTP_REQUESTS = ();
+    for my $t (@TIMERS_SCHEDULED) {
+        $t->{sub}->() if $t->{active};
+    }
+    ok(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MV60' } @HTTP_REQUESTS) == 1,
+        'Power-on volume 75 is clamped to max_volume_z1 (MV60)');
+    ok(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MV75' } @HTTP_REQUESTS) == 0,
+        'Unclamped MV75 is not sent when max_volume_z1=60');
+}
+
+
+# --------------------------------------------------------------------------
+# 13. v2.4.0: Version Sync, Telnet Smart/Quick Ignore, Startup Delay & Quick Select
+# --------------------------------------------------------------------------
+{
+    is($Plugins::MarantzHTTP::Plugin::VERSION, '2.4.0', 'Plugin VERSION bumped to 2.4.0');
+
+    open my $ix_fh, '<', "$plugin_root/MarantzHTTP/install.xml" or die "Cannot open install.xml: $!";
+    local $/;
+    my $ix_content = <$ix_fh>;
+    close $ix_fh;
+    my ($install_ver) = ($ix_content =~ m{<version>([^<]+)</version>});
+    is($install_ver, '2.4.0', 'install.xml version matches 2.4.0');
+
+    is(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MSSMART1'), undef, 'MSSMART1 ignored in MV surround parser');
+    is(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MSQUICK3'), undef, 'MSQUICK3 ignored in MV surround parser');
+
+    my %ck2 = map { $_ => 1 } Plugins::MarantzHTTP::Plugin::_allChangePrefKeys();
+    for my $k (qw(
+        quick_select_z1 quick_select_z2 r2_quick_select_z1 r2_quick_select_z2
+        startup_delay_z1 startup_delay_z2 r2_startup_delay_z1 r2_startup_delay_z2
+    )) {
+        ok($ck2{$k}, "_allChangePrefKeys includes $k");
+    }
+
+    my $r1_z1 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:81', name => 'R1MainQS', vol => 30);
+    my $r1_z2 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:82', name => 'R1Zone2QS', vol => 25);
+    my $r2_z1 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:83', name => 'R2MainQS', vol => 35);
+    @MOCK_CLIENTS = ($r1_z1, $r1_z2, $r2_z1);
+
+    %MOCK_PREFS = (
+        ip                       => '192.168.1.100',
+        port                     => '8080',
+        sync_volume              => 1,
+        telnet_enabled           => 0,
+        mac_z1                   => 'aa:bb:cc:dd:ee:81',
+        mac_z2                   => 'aa:bb:cc:dd:ee:82',
+        power_on_z1              => 1,
+        source_z1                => 'SISAT/CBL',
+        quick_select_z1          => '',
+        startup_delay_z1         => '4.0',
+        set_sound_mode_on_power_z1  => 1,
+        sound_mode_z1            => 'MSSTEREO',
+        set_room_preset_on_power_z1 => 1,
+        room_preset_z1           => 'SPPR 2',
+        set_volume_on_power_z1   => 1,
+        power_volume_z1          => 48,
+        max_volume_z1            => 80,
+        power_on_z2              => 1,
+        source_z2                => 'Z2NET',
+        quick_select_z2          => 'Z2QUICK1',
+        startup_delay_z2         => '2.5',
+        r2_enabled               => 1,
+        r2_ip                    => '192.168.1.101',
+        r2_port                  => '8080',
+        r2_sync_volume           => 1,
+        r2_mac_z1                => 'aa:bb:cc:dd:ee:83',
+        r2_power_on_z1           => 1,
+        r2_source_z1             => 'SIMPLAY',
+        r2_quick_select_z1       => 'MSSMART1',
+        r2_startup_delay_z1      => '3.0',
+    );
+
+    is(Plugins::MarantzHTTP::Plugin::_getZoneStartupDelay(1, 'MV'), 4,   '_getZoneStartupDelay parses 4.0');
+    is(Plugins::MarantzHTTP::Plugin::_getZoneStartupDelay(1, 'Z2'), 2.5, '_getZoneStartupDelay parses 2.5');
+    $MOCK_PREFS{startup_delay_z2} = '25';
+    is(Plugins::MarantzHTTP::Plugin::_getZoneStartupDelay(1, 'Z2'), 15,  '_getZoneStartupDelay clamps >15 to 15');
+    $MOCK_PREFS{startup_delay_z2} = '2,5';
+    is(Plugins::MarantzHTTP::Plugin::_getZoneStartupDelay(1, 'Z2'), 2.5, '_getZoneStartupDelay normalizes comma 2,5 -> 2.5');
+    $MOCK_PREFS{startup_delay_z2} = 'bad';
+    is(Plugins::MarantzHTTP::Plugin::_getZoneStartupDelay(1, 'Z2'), 1.2, '_getZoneStartupDelay falls back invalid -> 1.2');
+    $MOCK_PREFS{startup_delay_z2} = '2.5';
+
+    # Custom startup_delay=4.0 schedules source +4.0s, sound mode +4.3s, room preset +4.6s, volume +4.9s, source retry +6.0s
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $r1_z1, { power => 'STANDBY' }, 'http');
+    Plugins::MarantzHTTP::Plugin::_resetTestPowerDebounce();
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    my $t0 = time();
+    Plugins::MarantzHTTP::Plugin::ensurePowerAndSource($r1_z1, 1, 'MV', 'Startup Delay Test');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?ZMON', 'Immediate Power ON ZMON dispatched');
+
+    my @active_timers = grep { $_->{active} } @TIMERS_SCHEDULED;
+    is(scalar(@active_timers), 5, 'Custom startup_delay=4.0 scheduled 5 zone startup timers (src, src_retry, sm, rp, vol)');
+    my @offsets = map { sprintf("%.1f", $_->{when} - $t0) } @active_timers;
+    # Verify expected exact timing ordering relative to $t0 (allowing 1s boundary tick if time() rolled)
+    my $dt_sm_src  = sprintf("%.1f", $active_timers[2]{when} - $active_timers[0]{when});
+    my $dt_rp_src  = sprintf("%.1f", $active_timers[3]{when} - $active_timers[0]{when});
+    my $dt_vol_src = sprintf("%.1f", $active_timers[4]{when} - $active_timers[0]{when});
+    my $dt_ret_src = sprintf("%.1f", $active_timers[1]{when} - $active_timers[0]{when});
+    ok(($active_timers[0]{when} - $t0) >= 3.5 && ($active_timers[0]{when} - $t0) <= 5.0, 'First startup timer scheduled ~4.0s after trigger');
+    is($dt_ret_src, '2.0', 'Source retry scheduled +2.0s after custom startup_delay');
+    is($dt_sm_src,  '0.3', 'Sound mode scheduled +0.3s after custom startup_delay');
+    is($dt_rp_src,  '0.6', 'Room preset scheduled +0.6s after custom startup_delay');
+    is($dt_vol_src, '0.9', 'Initial volume scheduled +0.9s after custom startup_delay');
+
+    @HTTP_REQUESTS = ();
+    for my $t (@active_timers) { $t->{sub}->(); }
+    is(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MSSTEREO' } @HTTP_REQUESTS), 1, 'Delayed MSSTEREO executed');
+    is(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?SPPR%202' } @HTTP_REQUESTS),   1, 'Delayed SPPR 2 executed');
+    is(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MV48' } @HTTP_REQUESTS),     1, 'Delayed MV48 executed');
+
+    # Grace period dynamically expands for high startup_delay
+    $MOCK_PREFS{startup_delay_z1} = '10';
+    ok(Plugins::MarantzHTTP::Plugin::_getZoneFailSafeGraceSec(1, 'MV') >= 22, 'Fail-safe grace scales up >=22s when startup_delay=10s');
+    $MOCK_PREFS{startup_delay_z1} = '1.2';
+    is(Plugins::MarantzHTTP::Plugin::_getZoneFailSafeGraceSec(1, 'MV'), 15, 'Fail-safe grace stays 15s for default startup_delay=1.2s');
+
+    # Smart Select on R1 MV from STANDBY sends MSSMART2 instead of SISAT/CBL
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $r1_z1, { power => 'STANDBY' }, 'http');
+    $MOCK_PREFS{quick_select_z1}            = 'MSSMART2';
+    $MOCK_PREFS{set_sound_mode_on_power_z1} = 0;
+    $MOCK_PREFS{set_room_preset_on_power_z1}= 0;
+    $MOCK_PREFS{set_volume_on_power_z1}     = 0;
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    Plugins::MarantzHTTP::Plugin::_resetTestPowerDebounce('1:MV');
+    Plugins::MarantzHTTP::Plugin::ensurePowerAndSource($r1_z1, 1, 'MV', 'Smart Select Wake Test');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?ZMON', 'Smart Select wake sends ZMON first');
+    @HTTP_REQUESTS = ();
+    for my $t (@TIMERS_SCHEDULED) { $t->{sub}->() if $t->{active}; }
+    is(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MSSMART2' } @HTTP_REQUESTS), 1,
+        'Smart Select MSSMART2 dispatched once on wake');
+    is(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?SISAT/CBL' } @HTTP_REQUESTS), 0,
+        'Manual SISAT/CBL suppressed when Smart Select MSSMART2 is active');
+
+    # Quick Select when AVR already ON dispatches immediately
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $r1_z1, { power => 'ON', input => 'TV' }, 'http');
+    $MOCK_PREFS{quick_select_z1} = 'MSQUICK3';
+    Plugins::MarantzHTTP::Plugin::_resetTestPowerDebounce('1:MV');
+    @HTTP_REQUESTS = ();
+    @TIMERS_SCHEDULED = ();
+    Plugins::MarantzHTTP::Plugin::ensurePowerAndSource($r1_z1, 1, 'MV', 'Quick Select Already-ON Test');
+    is($HTTP_REQUESTS[1], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?MSQUICK3',
+        'Quick Select MSQUICK3 dispatched immediately when AVR already ON');
+    is(scalar(grep { $_->{active} } @TIMERS_SCHEDULED), 0, 'Quick Select already ON schedules no redundant source retry timer');
+
+    # Zone 2 Quick Select (Z2QUICK1) and Receiver 2 Smart Select (MSSMART1)
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'Z2', $r1_z2, { power => 'STANDBY' }, 'http');
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    Plugins::MarantzHTTP::Plugin::ensurePowerAndSource($r1_z2, 1, 'Z2', 'Z2 Quick Select Test');
+    @HTTP_REQUESTS = ();
+    for my $t (@TIMERS_SCHEDULED) { $t->{sub}->() if $t->{active}; }
+    is(scalar(grep { $_ eq 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z2QUICK1' } @HTTP_REQUESTS), 1,
+        'Zone 2 Quick Select Z2QUICK1 dispatched');
+
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(2, 'MV', $r2_z1, { power => 'STANDBY' }, 'http');
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    Plugins::MarantzHTTP::Plugin::ensurePowerAndSource($r2_z1, 2, 'MV', 'R2 Smart Select Test');
+    @HTTP_REQUESTS = ();
+    for my $t (@TIMERS_SCHEDULED) { $t->{sub}->() if $t->{active}; }
+    is(scalar(grep { $_ eq 'http://192.168.1.101:8080/goform/formiPhoneAppDirect.xml?MSSMART1' } @HTTP_REQUESTS), 1,
+        'Receiver 2 Smart Select MSSMART1 dispatched to R2 IP');
+}
+
 print "1..$test_num\n";
+
 exit($failures ? 1 : 0);

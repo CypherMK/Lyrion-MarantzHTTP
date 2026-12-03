@@ -66,6 +66,18 @@ my $params = {
     pref_r2_poll_interval     => '0',
     pref_r2_dynamic_playlist_z2 => ' dplccustom_jazz ',
     pref_r2_power_volume_z2   => '',
+    pref_max_volume_z1        => '120',
+    pref_max_volume_z2        => '',
+    pref_r2_max_volume_z1     => 'abc70',
+    pref_r2_max_volume_z2     => '0',
+    pref_quick_select_z1      => ' mssmart2 ',
+    pref_quick_select_z2      => 'quick3',
+    pref_r2_quick_select_z1   => 'INVALID_CMD',
+    pref_r2_quick_select_z2   => 'NONE',
+    pref_startup_delay_z1     => ' 3,5 ',
+    pref_startup_delay_z2     => '99',
+    pref_r2_startup_delay_z1  => '0',
+    pref_r2_startup_delay_z2  => '',
 };
 
 Plugins::MarantzHTTP::Settings::_sanitizeSubmittedParams($params);
@@ -84,5 +96,49 @@ is($params->{pref_r2_power_volume_z2},    '30',              'Defaults empty Z2 
 is($params->{pref_idle_timeout_z1},       '10',              'Defaults empty idle_timeout to 10');
 is($params->{pref_r2_dynamic_playlist_z2}, 'dplccustom_jazz', 'Preserves & trims valid custom dynamic playlist ID');
 
+is($params->{pref_max_volume_z1},          '98',              'Clamps max_volume_z1 max to 98');
+is($params->{pref_max_volume_z2},          '98',              'Defaults empty max_volume_z2 to 98');
+is($params->{pref_r2_max_volume_z1},       '70',              'Sanitizes r2_max_volume_z1 digits to 70');
+is($params->{pref_r2_max_volume_z2},       '0',               'Preserves valid max_volume 0');
+is(Plugins::MarantzHTTP::Settings::formatVolumeWithDb(0),  '0 (-80 dB)',  'Formats 0 as 0 (-80 dB)');
+is(Plugins::MarantzHTTP::Settings::formatVolumeWithDb(40), '40 (-40 dB)', 'Formats 40 as 40 (-40 dB)');
+is(Plugins::MarantzHTTP::Settings::formatVolumeWithDb(70), '70 (-10 dB)', 'Formats 70 as 70 (-10 dB)');
+is(Plugins::MarantzHTTP::Settings::formatVolumeWithDb(80), '80 (0 dB)',   'Formats 80 as 80 (0 dB)');
+is(Plugins::MarantzHTTP::Settings::formatVolumeWithDb(98), '98 (+18 dB)', 'Formats 98 as 98 (+18 dB)');
+my $vol_opts = Plugins::MarantzHTTP::Settings::getVolumeOptions();
+is(scalar(@$vol_opts), 99, 'getVolumeOptions returns 99 entries (0..98)');
+is($vol_opts->[0]{value},  '98',          'First volume option is 98');
+is($vol_opts->[0]{label},  '98 (+18 dB)', 'First volume option label is 98 (+18 dB)');
+is($vol_opts->[-1]{value}, '0',           'Last volume option is 0');
+is($vol_opts->[-1]{label}, '0 (-80 dB)',  'Last volume option label is 0 (-80 dB)');
+
+
+is($params->{pref_quick_select_z1},      'MSSMART2', '_sanitize trims/uppers MSSMART2');
+is($params->{pref_quick_select_z2},      'Z2QUICK3', '_sanitize prefixes Zone 2 shorthand quick3 -> Z2QUICK3');
+is($params->{pref_r2_quick_select_z1},   '',         '_sanitize clears invalid quick_select');
+is($params->{pref_r2_quick_select_z2},   '',         '_sanitize clears NONE quick_select');
+is($params->{pref_startup_delay_z1},     '3.5',      '_sanitize normalizes comma decimal 3,5 -> 3.5');
+is($params->{pref_startup_delay_z2},     '15',       '_sanitize clamps startup_delay max to 15');
+is($params->{pref_r2_startup_delay_z1},  '0',        '_sanitize preserves 0 startup_delay');
+is($params->{pref_r2_startup_delay_z2},  '1.2',      '_sanitize defaults empty startup_delay to 1.2');
+
+my $qs_z1 = Plugins::MarantzHTTP::Settings::getDefaultQuickSelectsZ1();
+my $qs_z2 = Plugins::MarantzHTTP::Settings::getDefaultQuickSelectsZ2();
+is(scalar(@$qs_z1), 9,          'getDefaultQuickSelectsZ1 has 9 presets (4 Marantz + 5 Denon)');
+is($qs_z1->[0]{value}, 'MSSMART1', 'First Z1 option is MSSMART1');
+is($qs_z1->[-1]{value}, 'MSQUICK5','Last Z1 option is MSQUICK5');
+is(scalar(@$qs_z2), 9,          'getDefaultQuickSelectsZ2 has 9 presets (4 Marantz + 5 Denon)');
+is($qs_z2->[0]{value}, 'Z2SMART1', 'First Z2 option is Z2SMART1');
+is($qs_z2->[-1]{value}, 'Z2QUICK5','Last Z2 option is Z2QUICK5');
+
+my %pnames = map { $_ => 1 } Plugins::MarantzHTTP::Settings::_buildPrefNames();
+for my $k (qw(
+    quick_select_z1 quick_select_z2 r2_quick_select_z1 r2_quick_select_z2
+    startup_delay_z1 startup_delay_z2 r2_startup_delay_z1 r2_startup_delay_z2
+)) {
+    is($pnames{$k} ? 1 : 0, 1, "_buildPrefNames includes $k");
+}
+
 print "1..$test_num\n";
+
 exit($failures ? 1 : 0);

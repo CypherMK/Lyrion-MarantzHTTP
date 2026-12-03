@@ -246,6 +246,8 @@
     [% SET p_mac      = "pref_${r_prefix}mac_${z_suffix}" %]
     [% SET p_pwr      = "pref_${r_prefix}power_on_${z_suffix}" %]
     [% SET p_src      = "pref_${r_prefix}source_${z_suffix}" %]
+    [% SET p_qs       = "pref_${r_prefix}quick_select_${z_suffix}" %]
+    [% SET p_delay    = "pref_${r_prefix}startup_delay_${z_suffix}" %]
     [% SET p_set_sm   = "pref_${r_prefix}set_sound_mode_on_power_${z_suffix}" %]
     [% SET p_sm       = "pref_${r_prefix}sound_mode_${z_suffix}" %]
     [% SET p_set_rp   = "pref_${r_prefix}set_room_preset_on_power_${z_suffix}" %]
@@ -262,6 +264,7 @@
     [% SET p_idle_min = "pref_${r_prefix}idle_timeout_${z_suffix}" %]
     [% SET p_set_vol  = "pref_${r_prefix}set_volume_on_power_${z_suffix}" %]
     [% SET p_vol      = "pref_${r_prefix}power_volume_${z_suffix}" %]
+    [% SET p_max_vol  = "pref_${r_prefix}max_volume_${z_suffix}" %]
 
     <fieldset class="marantz-group">
         <legend>[% section_key | string %]</legend>
@@ -301,12 +304,40 @@
             <div class="marantz-row">
                 <label class="marantz-label" for="[% r_prefix %]source_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_SOURCE_LABEL" | string %]</label>
                 <div class="marantz-info-col"></div>
-                <div class="marantz-control">
+                <div class="marantz-control" style="flex-wrap: wrap; gap: 6px; align-items: center;">
                     <select class="stdedit" name="[% p_src %]" id="[% r_prefix %]source_[% z_suffix %]" style="min-width: 150px;">
                         [% FOREACH src = sources_list %]
                             <option value="[% src.value %]" [% IF prefs.$p_src == src.value %]selected[% END %]>[% src.name %]</option>
                         [% END %]
                     </select>
+                    <span id="quick_select_src_hint_[% ui_prefix %]" style="display: none; font-size: 11px; color: #64748b;">([% "PLUGIN_MARANTZHTTP_QUICK_SELECT_SRC_HINT" | string %])</span>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]quick_select_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_QUICK_SELECT_LABEL" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_QUICK_SELECT_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 4px;">
+                        <select class="stdedit" name="[% p_qs %]" id="[% r_prefix %]quick_select_[% z_suffix %]" onchange="updateQuickSelectHint('[% ui_prefix %]')" style="min-width: 250px;">
+                            <option value="">-- [% "PLUGIN_MARANTZHTTP_QUICK_SELECT_NONE" | string %] --</option>
+                            [% FOREACH qs = quick_selects_list %]
+                                <option value="[% qs.value %]" [% IF prefs.$p_qs == qs.value %]selected[% END %]>[% qs.name %]</option>
+                            [% END %]
+                        </select>
+                        <span id="quick_select_hint_[% ui_prefix %]" style="display: none; font-size: 11px; color: #64748b; line-height: 1.35;">[% IF is_main_zone %][% "PLUGIN_MARANTZHTTP_QUICK_SELECT_OVERRIDE_HINT_Z1" | string %][% ELSE %][% "PLUGIN_MARANTZHTTP_QUICK_SELECT_OVERRIDE_HINT_Z2" | string %][% END %]</span>
+                    </div>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]startup_delay_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_STARTUP_DELAY_LABEL" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_STARTUP_DELAY_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input type="number" min="0" max="15" step="0.1" class="stdedit" name="[% p_delay %]" id="[% r_prefix %]startup_delay_[% z_suffix %]" value="[% IF prefs.$p_delay.defined && prefs.$p_delay.length %][% prefs.$p_delay %][% ELSE %]1.2[% END %]" style="width: 75px;">
+                    <span style="margin-left: 6px; color: #64748b; font-size: 11px;">[% "PLUGIN_MARANTZHTTP_SECONDS_UNIT" | string %]</span>
                 </div>
             </div>
         </fieldset>
@@ -507,11 +538,30 @@
             </div>
             <div class="marantz-row">
                 <label class="marantz-label sub" for="[% r_prefix %]power_volume_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_POWER_VOLUME_LABEL" | string %]</label>
-                <div class="marantz-info-col"></div>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_POWER_VOLUME_DESC' | string %]">i</span>
+                </div>
                 <div class="marantz-control">
-                    <input type="number" min="0" max="98" class="stdedit" name="[% p_vol %]" id="[% r_prefix %]power_volume_[% z_suffix %]" value="[% IF prefs.$p_vol.defined && prefs.$p_vol.length %][% prefs.$p_vol %][% ELSE %][% default_power_vol %][% END %]" style="width: 70px;">
+                    <input type="number" min="0" max="98" class="stdedit" name="[% p_vol %]" id="[% r_prefix %]power_volume_[% z_suffix %]" value="[% IF prefs.$p_vol.defined && prefs.$p_vol.length %][% prefs.$p_vol %][% ELSE %][% default_power_vol %][% END %]" oninput="updatePowerVolumeDb('[% ui_prefix %]')" onchange="updatePowerVolumeDb('[% ui_prefix %]')" style="width: 70px;">
+                    <span id="power_volume_db_[% ui_prefix %]" style="margin-left: 8px; color: #475569; font-size: 11px; font-weight: bold;"></span>
+                    <span id="max_volume_warn_[% ui_prefix %]" style="display: none; margin-left: 8px; color: #b45309; font-size: 11px;">([% "PLUGIN_MARANTZHTTP_MAX_VOLUME_CLAMP_NOTE" | string %])</span>
                 </div>
             </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="max_volume_[% ui_prefix %]">[% "PLUGIN_MARANTZHTTP_MAX_VOLUME_LABEL" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_MAX_VOLUME_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    [% SET cur_max_vol = (prefs.$p_max_vol.defined && prefs.$p_max_vol.length) ? prefs.$p_max_vol : '98' %]
+                    <select class="stdedit" name="[% p_max_vol %]" id="max_volume_[% ui_prefix %]" onchange="updatePowerVolumeDb('[% ui_prefix %]')" style="min-width: 145px;">
+                        [% FOREACH vo = volume_options %]
+                            <option value="[% vo.value %]" [% IF cur_max_vol == vo.value %]selected[% END %]>[% vo.label %]</option>
+                        [% END %]
+                    </select>
+                </div>
+            </div>
+
         </fieldset>
     </fieldset>
 [% END %]
@@ -526,6 +576,49 @@
             webroot += "/";
         }
         return webroot;
+    }
+
+    function formatMarantzVolumeDb(val) {
+        var n = parseInt(val, 10);
+        if (isNaN(n)) return '';
+        if (n < 0) n = 0;
+        if (n > 98) n = 98;
+        var db = n - 80;
+        return '(' + (db > 0 ? '+' + db : db) + ' dB)';
+    }
+
+    function updatePowerVolumeDb(prefix) {
+        var idSuffix = (prefix && prefix.indexOf('r2_') === 0)
+            ? ('r2_power_volume_' + prefix.slice(3))
+            : ('power_volume_' + prefix);
+        var inputEl = document.getElementById(idSuffix);
+        var badgeEl = document.getElementById('power_volume_db_' + prefix);
+        var maxEl   = document.getElementById('max_volume_' + prefix);
+        var warnEl  = document.getElementById('max_volume_warn_' + prefix);
+        if (!inputEl) return;
+
+        var pVal = parseInt(inputEl.value, 10);
+        if (badgeEl) {
+            badgeEl.innerText = isNaN(pVal) ? '' : formatMarantzVolumeDb(pVal);
+        }
+        if (warnEl && maxEl) {
+            var mVal = parseInt(maxEl.value, 10);
+            warnEl.style.display = (!isNaN(pVal) && !isNaN(mVal) && pVal > mVal) ? 'inline-block' : 'none';
+        }
+    }
+
+    function updateQuickSelectHint(prefix) {
+        var idSuffix = (prefix && prefix.indexOf('r2_') === 0)
+            ? ('r2_quick_select_' + prefix.slice(3))
+            : ('quick_select_' + prefix);
+        var selEl     = document.getElementById(idSuffix);
+        var hintEl    = document.getElementById('quick_select_hint_' + prefix);
+        var srcHintEl = document.getElementById('quick_select_src_hint_' + prefix);
+        if (!selEl) return;
+
+        var active = (selEl.value && selEl.value !== '') ? true : false;
+        if (hintEl) hintEl.style.display = active ? 'block' : 'none';
+        if (srcHintEl) srcHintEl.style.display = active ? 'inline' : 'none';
     }
 
     function switchMarantzTab(tabName) {
@@ -920,6 +1013,8 @@
             var p = MARANTZ_ZONE_PREFIXES[i];
             var el = document.getElementById('playlist_type_' + p);
             if (el) togglePlaylistType(p, el.value);
+            updatePowerVolumeDb(p);
+            updateQuickSelectHint(p);
         }
 
         var savedTab = 'r1';
@@ -962,7 +1057,8 @@
             mac_desc_key      = 'PLUGIN_MARANTZHTTP_MAC_Z1_DESC'
             mac_placeholder   = '00:04:20:xx:xx:xx'
             selected_key      = 'selected_z1'
-            sources_list      = sources_z1
+            sources_list       = sources_z1
+            quick_selects_list = quick_selects_z1
             is_main_zone      = 1
             sound_modes_list  = sound_modes_z1
             room_presets_list = room_presets_z1
@@ -981,7 +1077,8 @@
             mac_desc_key      = 'PLUGIN_MARANTZHTTP_MAC_Z2_DESC'
             mac_placeholder   = '00:04:20:yy:yy:yy'
             selected_key      = 'selected_z2'
-            sources_list      = sources_z2
+            sources_list       = sources_z2
+            quick_selects_list = quick_selects_z2
             is_main_zone      = 0
             default_power_vol = 30
         %]
@@ -1025,7 +1122,8 @@
                 mac_desc_key      = 'PLUGIN_MARANTZHTTP_R2_MAC_Z1_DESC'
                 mac_placeholder   = '00:04:20:xx:xx:xx'
                 selected_key      = 'selected_r2_z1'
-                sources_list      = sources_r2_z1
+                sources_list       = sources_r2_z1
+            quick_selects_list = quick_selects_r2_z1
                 is_main_zone      = 1
                 sound_modes_list  = sound_modes_r2_z1
                 room_presets_list = room_presets_r2_z1
@@ -1044,7 +1142,8 @@
                 mac_desc_key      = 'PLUGIN_MARANTZHTTP_R2_MAC_Z2_DESC'
                 mac_placeholder   = '00:04:20:yy:yy:yy'
                 selected_key      = 'selected_r2_z2'
-                sources_list      = sources_r2_z2
+                sources_list       = sources_r2_z2
+            quick_selects_list = quick_selects_r2_z2
                 is_main_zone      = 0
                 default_power_vol = 30
             %]
