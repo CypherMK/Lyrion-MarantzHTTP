@@ -34,7 +34,7 @@ sub _buildPrefNames {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @names, 'r2_enabled' if $rec == 2;
-        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port);
+        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names receiver_brand room_eq_type);
 
         for my $z (@ZONE_KEYS) {
             my @props = qw(mac power_on source quick_select startup_delay);
@@ -160,6 +160,31 @@ sub getDefaultQuickSelectsZ1 {
         { value => 'MSQUICK4', name => 'Denon Quick Select 4 (MSQUICK4)' },
         { value => 'MSQUICK5', name => 'Denon Quick Select 5 (MSQUICK5)' },
     ];
+}
+
+sub getFilteredQuickSelects {
+    my ($zone, $brand) = @_;
+    my $list = ($zone && uc($zone) eq 'Z2') ? getDefaultQuickSelectsZ2() : getDefaultQuickSelectsZ1();
+    my $b = lc($brand || 'unknown');
+    if ($b eq 'marantz') {
+        return [ grep { $_->{value} =~ /^(?:MS|Z2)SMART/i } @$list ];
+    } elsif ($b eq 'denon') {
+        return [ grep { $_->{value} =~ /^(?:MS|Z2)QUICK/i } @$list ];
+    }
+    return [ @$list ];
+}
+
+sub getFilteredRoomPresets {
+    my ($room_eq) = @_;
+    my $list = getDefaultRoomPresetsZ1();
+    my $eq = lc($room_eq || 'both');
+    return [] if $eq eq 'none';
+    if ($eq eq 'dirac') {
+        return [ grep { $_->{value} =~ /^(?:SPPR|PSDIRAC)/i } @$list ];
+    } elsif ($eq eq 'audyssey') {
+        return [ grep { $_->{value} =~ /^(?:SPPR|PSMULTEQ|PSDYNEQ)/i } @$list ];
+    }
+    return [ @$list ];
 }
 
 sub getDefaultQuickSelectsZ2 {
@@ -504,6 +529,9 @@ sub _sendJsonResponse {
     } || eval {
         require JSON;
         JSON::encode_json($data);
+    } || eval {
+        require JSON::PP;
+        JSON::PP::encode_json($data);
     } || $fallback_json || '{}';
 
     if (!defined $response && defined $httpClient && eval { $httpClient->can('content_type') }) {
@@ -588,7 +616,102 @@ sub detectReceiverAjax {
         });
     }
 
-    my $url_status = "http://$ip:$port/goform/formMainZone_MainZoneXmlStatusLite.xml";
+    my $url_status   = "http://$ip:$port/goform/formMainZone_MainZoneXmlStatusLite.xml";
+    my $url_fallback = "http://$ip:$port/goform/formMainZone_MainZoneXmlStatus.xml";
+
+    my $parse_and_reply = sub {
+        my $content = shift;
+        my $power = 'UNKNOWN';
+        if ($content =~ /<ZonePower>(?:<value>)?([^<]+)/i || $content =~ /<Power>(?:<value>)?([^<]+)/i) {
+            $power = uc($1);
+        }
+
+        my $surround = '';
+        if ($content =~ /<selectSurround>(?:<value>)?([^<]+)/i || $content =~ /<SurroundMode>(?:<value>)?([^<]+)/i) {
+            ($surround = uc($1)) =~ s/^\s+|\s+$//g;
+        }
+
+        my $model = "Marantz / Denon AVR ($rec_idx)";
+        if ($content =~ /<ModelName>(?:<value>)?([^<]+)/i || $content =~ /<ManualModelName>(?:<value>)?([^<]+)/i || $content =~ /<DeviceModel>(?:<value>)?([^<]+)/i || $content =~ /<FriendlyName>(?:<value>)?([^<]+)/i) {
+            ($model = $1) =~ s/^\s+|\s+$//g;
+        }
+        my $detected_brand = '';
+        if ($content =~ /<BrandCode>(?:<value>)?\s*(\d+)\s*<\/(?:value|BrandCode)>/i) {
+            $detected_brand = (int($1) == 0) ? 'denon' : (int($1) == 1 ? 'marantz' : '');
+        }
+        eval {
+            require Plugins::MarantzHTTP::Plugin;
+            Plugins::MarantzHTTP::Plugin::_recordReceiverDeviceInfo($rec_idx, $content);
+            $detected_brand ||= Plugins::MarantzHTTP::Plugin::detectBrandFromText($model);
+            $detected_brand ||= Plugins::MarantzHTTP::Plugin::getEffectiveReceiverBrand($rec_idx);
+        };
+
+        my $detected_cmd = 'MSSTEREO';
+        if ($surround) {
+            if    ($surround =~ /PURE.*DIRECT/i || $surround eq 'PURE DIRECT') { $detected_cmd = 'MSPURE DIRECT'; }
+            elsif ($surround =~ /DIRECT/i)                                    { $detected_cmd = 'MSDIRECT'; }
+            elsif ($surround =~ /(?:MCH|MULTI|ALL).*STEREO/i || $surround eq 'MULTI CH STEREO' || $surround eq 'MCH STEREO') { $detected_cmd = 'MSMCH STEREO'; }
+            elsif ($surround =~ /DOLBY/i)                                     { $detected_cmd = 'MSDOLBY DIGITAL'; }
+            elsif ($surround =~ /NEURAL/i || $surround eq 'DTS SURROUND')     { $detected_cmd = 'MSDTS SURROUND'; }
+            elsif ($surround =~ /VIRTUAL/i)                                   { $detected_cmd = 'MSVIRTUAL'; }
+            elsif ($surround =~ /STEREO/i)                                    { $detected_cmd = 'MSSTEREO'; }
+            else                                                              { $detected_cmd = "MS$surround"; }
+        }
+
+        my $telnet_status = 'disabled';
+        eval {
+            require Plugins::MarantzHTTP::Plugin;
+            $telnet_status = Plugins::MarantzHTTP::Plugin::getTelnetStatus($rec_idx);
+        };
+
+        my $send_final = sub {
+            my ($final_model, $final_brand) = @_;
+            my $room_eq = eval {
+                require Plugins::MarantzHTTP::Plugin;
+                Plugins::MarantzHTTP::Plugin::getEffectiveRoomEq($rec_idx);
+            } || 'both';
+            $reply->({
+                success            => 1,
+                receiver           => $rec_idx,
+                ip                 => $ip,
+                port               => $port,
+                model              => $final_model,
+                detected_brand     => ($final_brand && $final_brand ne 'unknown') ? $final_brand : '',
+                room_eq            => $room_eq,
+                power              => $power,
+                current_sound_mode => $surround || 'Stereo',
+                detected_cmd       => $detected_cmd,
+                sound_modes        => $sound_modes,
+                telnet_status      => $telnet_status,
+            });
+        };
+
+        if (!$detected_brand || $detected_brand eq 'unknown') {
+            my $di_url = "http://$ip:$port/goform/Deviceinfo.xml";
+            my $di_http = Slim::Networking::SimpleAsyncHTTP->new(
+                sub {
+                    my $dres = shift;
+                    my $dc = eval { $dres->content() } || eval { $dres->result() } || '';
+                    my $dm = $model;
+                    my $db = $detected_brand;
+                    if ($dc) {
+                        eval {
+                            require Plugins::MarantzHTTP::Plugin;
+                            Plugins::MarantzHTTP::Plugin::_recordReceiverDeviceInfo($rec_idx, $dc);
+                            $dm = Plugins::MarantzHTTP::Plugin::getDetectedReceiverModel($rec_idx) || $dm;
+                            $db = Plugins::MarantzHTTP::Plugin::getEffectiveReceiverBrand($rec_idx);
+                        };
+                    }
+                    $send_final->($dm, $db);
+                },
+                sub { $send_final->($model, $detected_brand); },
+                { timeout => 2 }
+            );
+            $di_http->get($di_url);
+            return;
+        }
+        $send_final->($model, $detected_brand);
+    };
 
     eval {
         require Slim::Networking::SimpleAsyncHTTP;
@@ -596,63 +719,30 @@ sub detectReceiverAjax {
             sub {
                 my $res = shift;
                 my $content = eval { $res->content() } || eval { $res->result() } || '';
-
-                my $power = 'UNKNOWN';
-                if ($content =~ /<ZonePower>(?:<value>)?([^<]+)/i || $content =~ /<Power>(?:<value>)?([^<]+)/i) {
-                    $power = uc($1);
-                }
-
-                my $surround = '';
-                if ($content =~ /<selectSurround>(?:<value>)?([^<]+)/i || $content =~ /<SurroundMode>(?:<value>)?([^<]+)/i) {
-                    ($surround = uc($1)) =~ s/^\s+|\s+$//g;
-                }
-
-                my $model = "Marantz / Denon AVR ($rec_idx)";
-                if ($content =~ /<ModelName>(?:<value>)?([^<]+)/i || $content =~ /<DeviceModel>(?:<value>)?([^<]+)/i) {
-                    ($model = $1) =~ s/^\s+|\s+$//g;
-                }
-
-                my $detected_cmd = 'MSSTEREO';
-                if ($surround) {
-                    if    ($surround =~ /PURE.*DIRECT/i || $surround eq 'PURE DIRECT') { $detected_cmd = 'MSPURE DIRECT'; }
-                    elsif ($surround =~ /DIRECT/i)                                    { $detected_cmd = 'MSDIRECT'; }
-                    elsif ($surround =~ /(?:MCH|MULTI|ALL).*STEREO/i || $surround eq 'MULTI CH STEREO' || $surround eq 'MCH STEREO') { $detected_cmd = 'MSMCH STEREO'; }
-                    elsif ($surround =~ /DOLBY/i)                                     { $detected_cmd = 'MSDOLBY DIGITAL'; }
-                    elsif ($surround =~ /NEURAL/i || $surround eq 'DTS SURROUND')     { $detected_cmd = 'MSDTS SURROUND'; }
-                    elsif ($surround =~ /VIRTUAL/i)                                   { $detected_cmd = 'MSVIRTUAL'; }
-                    elsif ($surround =~ /STEREO/i)                                    { $detected_cmd = 'MSSTEREO'; }
-                    else                                                              { $detected_cmd = "MS$surround"; }
-                }
-
-                my $telnet_status = 'disabled';
-                eval {
-                    require Plugins::MarantzHTTP::Plugin;
-                    $telnet_status = Plugins::MarantzHTTP::Plugin::getTelnetStatus($rec_idx);
-                };
-
-                $reply->({
-                    success            => 1,
-                    receiver           => $rec_idx,
-                    ip                 => $ip,
-                    port               => $port,
-                    model              => $model,
-                    power              => $power,
-                    current_sound_mode => $surround || 'Stereo',
-                    detected_cmd       => $detected_cmd,
-                    sound_modes        => $sound_modes,
-                    telnet_status      => $telnet_status,
-                });
+                $parse_and_reply->($content);
             },
             sub {
                 my ($http, $err) = @_;
-                $reply->({
-                    success     => 0,
-                    receiver    => $rec_idx,
-                    error       => $err || "Connection timed out or Receiver $rec_idx unreachable at $ip:$port",
-                    ip          => $ip,
-                    port        => $port,
-                    sound_modes => $sound_modes,
-                });
+                my $http2 = Slim::Networking::SimpleAsyncHTTP->new(
+                    sub {
+                        my $res2 = shift;
+                        my $c2 = eval { $res2->content() } || eval { $res2->result() } || '';
+                        $parse_and_reply->($c2);
+                    },
+                    sub {
+                        my ($h2, $err2) = @_;
+                        $reply->({
+                            success     => 0,
+                            receiver    => $rec_idx,
+                            error       => $err2 || $err || "Connection timed out or Receiver $rec_idx unreachable at $ip:$port",
+                            ip          => $ip,
+                            port        => $port,
+                            sound_modes => $sound_modes,
+                        });
+                    },
+                    { timeout => 3 }
+                );
+                $http2->get($url_fallback);
             },
             { timeout => 3 }
         );
@@ -677,12 +767,52 @@ sub beforeRender {
 
     for my $rec (@RECEIVERS) {
         my $rp = _recPrefix($rec);
-        $params->{"sources_${rp}z1"}       = [ @{ getDefaultSourcesZ1() } ];
-        $params->{"sources_${rp}z2"}       = [ @{ getDefaultSourcesZ2() } ];
-        $params->{"quick_selects_${rp}z1"} = [ @{ getDefaultQuickSelectsZ1() } ];
-        $params->{"quick_selects_${rp}z2"} = [ @{ getDefaultQuickSelectsZ2() } ];
+        my $custom_raw = $prefs->get("${rp}custom_names") || '';
+        my $apply_custom = sub {
+            my $list = shift;
+            return [ map {
+                my $c = '';
+                eval {
+                    require Plugins::MarantzHTTP::Plugin;
+                    $c = Plugins::MarantzHTTP::Plugin::getCustomInputLabel($rec, $_->{value}, '');
+                };
+                { value => $_->{value}, name => ($c ? "$c ($_->{name})" : $_->{name}) };
+            } @$list ];
+        };
+        $params->{"sources_${rp}z1"}       = $custom_raw ne '' ? $apply_custom->(getDefaultSourcesZ1()) : [ @{ getDefaultSourcesZ1() } ];
+        $params->{"sources_${rp}z2"}       = $custom_raw ne '' ? $apply_custom->(getDefaultSourcesZ2()) : [ @{ getDefaultSourcesZ2() } ];
+        my $eff_brand = 'unknown';
+        my $eff_eq    = 'both';
+        my $det_model = '';
+        eval {
+            require Plugins::MarantzHTTP::Plugin;
+            $eff_brand = Plugins::MarantzHTTP::Plugin::getEffectiveReceiverBrand($rec);
+            $eff_eq    = Plugins::MarantzHTTP::Plugin::getEffectiveRoomEq($rec);
+            $det_model = Plugins::MarantzHTTP::Plugin::getDetectedReceiverModel($rec);
+        };
+        $params->{"detected_brand_${rp}"}  = $eff_brand;
+        $params->{"detected_model_${rp}"}  = $det_model;
+        $params->{"effective_roomeq_${rp}"} = $eff_eq;
+
+        my $qs1 = getFilteredQuickSelects('MV', $eff_brand);
+        my $cur_qs1 = $prefs->get("${rp}quick_select_z1");
+        if ($cur_qs1 && !grep { $_->{value} eq $cur_qs1 } @$qs1) {
+            my ($orig) = grep { $_->{value} eq $cur_qs1 } @{ getDefaultQuickSelectsZ1() };
+            unshift @$qs1, $orig || { value => $cur_qs1, name => "$cur_qs1 (Saved)" };
+        }
+        $params->{"quick_selects_${rp}z1"} = $qs1;
+
+        my $qs2 = getFilteredQuickSelects('Z2', $eff_brand);
+        my $cur_qs2 = $prefs->get("${rp}quick_select_z2");
+        if ($cur_qs2 && !grep { $_->{value} eq $cur_qs2 } @$qs2) {
+            my ($orig) = grep { $_->{value} eq $cur_qs2 } @{ getDefaultQuickSelectsZ2() };
+            unshift @$qs2, $orig || { value => $cur_qs2, name => "$cur_qs2 (Saved)" };
+        }
+        $params->{"quick_selects_${rp}z2"} = $qs2;
+
         $params->{"sound_modes_${rp}z1"}  = [ @{ getDefaultSoundModesZ1() } ];
-        $params->{"room_presets_${rp}z1"} = [ @{ getDefaultRoomPresetsZ1() } ];
+        my $rps = ($eff_eq eq 'none') ? getDefaultRoomPresetsZ1() : getFilteredRoomPresets($eff_eq);
+        $params->{"room_presets_${rp}z1"} = $rps;
 
         my $sm_val = $prefs->get("${rp}sound_mode_z1");
         my $sm_list = $params->{"sound_modes_${rp}z1"};
@@ -777,6 +907,10 @@ sub _sanitizeSubmittedParams {
         my ($ip_key, $port_key) = ("pref_${rp}ip", "pref_${rp}port");
         $params->{$ip_key}   = _sanitizeIp($params->{$ip_key})     if defined $params->{$ip_key};
         $params->{$port_key} = _sanitizePort($params->{$port_key}) if defined $params->{$port_key};
+        my $cn_key = "pref_${rp}custom_names";
+        if (defined $params->{$cn_key}) {
+            $params->{$cn_key} =~ s/^\s+|\s+$//g;
+        }
 
         my $poll_key = "pref_${rp}poll_interval";
         if (defined $params->{$poll_key}) {
@@ -806,6 +940,18 @@ sub _sanitizeSubmittedParams {
                 }
                 $params->{$standby_key} = "$val";
             }
+        }
+
+        my $brand_key = "pref_${rp}receiver_brand";
+        if (defined $params->{$brand_key}) {
+            my $b = lc($params->{$brand_key});
+            $params->{$brand_key} = ($b eq 'marantz' || $b eq 'denon') ? $b : 'auto';
+        }
+
+        my $eq_key = "pref_${rp}room_eq_type";
+        if (defined $params->{$eq_key}) {
+            my $e = lc($params->{$eq_key});
+            $params->{$eq_key} = ($e =~ /^(?:dirac|audyssey|both|none)$/) ? $e : 'auto';
         }
 
         my $tport_key = "pref_${rp}telnet_port";

@@ -167,6 +167,9 @@
     [% SET p_standby_poll = "pref_${r_prefix}standby_poll_interval" %]
     [% SET p_telnet       = "pref_${r_prefix}telnet_enabled" %]
     [% SET p_telnet_port  = "pref_${r_prefix}telnet_port" %]
+    [% SET p_custom_names = "pref_${r_prefix}custom_names" %]
+    [% SET p_brand        = "pref_${r_prefix}receiver_brand" %]
+    [% SET p_room_eq      = "pref_${r_prefix}room_eq_type" %]
     <fieldset class="marantz-group">
         <legend>[% section_key | string %]</legend>
 
@@ -237,6 +240,46 @@
             </div>
             <div class="marantz-control">
                 <input type="number" min="1" max="65535" class="stdedit" name="[% p_telnet_port %]" id="[% r_prefix %]telnet_port" value="[% IF prefs.$p_telnet_port.defined && prefs.$p_telnet_port.length %][% prefs.$p_telnet_port %][% ELSE %]23[% END %]" style="width: 100px;">
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]custom_names">[% "PLUGIN_MARANTZHTTP_CUSTOM_NAMES" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_CUSTOM_NAMES_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input type="text" class="stdedit" name="[% p_custom_names %]" id="[% r_prefix %]custom_names" value="[% prefs.$p_custom_names %]" placeholder="CBL/SAT=Lyrion; TV=OLED TV; GAME=PS5" style="width: 340px;">
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]receiver_brand">[% "PLUGIN_MARANTZHTTP_RECEIVER_BRAND" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_RECEIVER_BRAND_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <select class="stdedit" name="[% p_brand %]" id="[% r_prefix %]receiver_brand" onchange="filterBrandQuickSelects('[% r_prefix %]', this.value)" style="min-width: 220px;">
+                    <option value="auto" [% IF !prefs.$p_brand || prefs.$p_brand == 'auto' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_OPTION_AUTO" | string %]</option>
+                    <option value="marantz" [% IF prefs.$p_brand == 'marantz' %]selected[% END %]>Marantz</option>
+                    <option value="denon" [% IF prefs.$p_brand == 'denon' %]selected[% END %]>Denon</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label" for="[% r_prefix %]room_eq_type">[% "PLUGIN_MARANTZHTTP_ROOM_EQ_TYPE" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_ROOM_EQ_TYPE_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <select class="stdedit" name="[% p_room_eq %]" id="[% r_prefix %]room_eq_type" onchange="filterRoomEqOptions('[% r_prefix %]', this.value)" style="min-width: 220px;">
+                    <option value="auto" [% IF !prefs.$p_room_eq || prefs.$p_room_eq == 'auto' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_OPTION_AUTO" | string %]</option>
+                    <option value="dirac" [% IF prefs.$p_room_eq == 'dirac' %]selected[% END %]>Dirac Live</option>
+                    <option value="audyssey" [% IF prefs.$p_room_eq == 'audyssey' %]selected[% END %]>Audyssey</option>
+                    <option value="both" [% IF prefs.$p_room_eq == 'both' %]selected[% END %]>Dirac Live &amp; Audyssey</option>
+                    <option value="none" [% IF prefs.$p_room_eq == 'none' %]selected[% END %]>[% "PLUGIN_MARANTZHTTP_OPTION_NONE" | string %]</option>
+                </select>
             </div>
         </div>
     </fieldset>
@@ -765,7 +808,9 @@
                         var opt = document.createElement('option');
                         opt.value = p.id || p.url || p.title;
                         opt.text = p.title || p.playlist || p.id;
-                        if (opt.value === curVal || (curVal && (opt.value.indexOf(curVal) !== -1 || curVal.indexOf(opt.value) !== -1))) {
+                        if (curVal && opt.value === curVal) {
+                            opt.selected = true;
+                        } else if (curVal && !el.querySelector('option[selected]') && (opt.value.indexOf(curVal) !== -1 || curVal.indexOf(opt.value) !== -1)) {
                             opt.selected = true;
                         }
                         el.appendChild(opt);
@@ -924,6 +969,54 @@
             });
     }
 
+    function filterBrandQuickSelects(rPrefix, brand) {
+        brand = (brand || 'auto').toLowerCase();
+        var zones = ['z1', 'z2'];
+        for (var i = 0; i < zones.length; i++) {
+            var sel = document.getElementById((rPrefix || '') + 'quick_select_' + zones[i]);
+            if (!sel) continue;
+            for (var o = 0; o < sel.options.length; o++) {
+                var opt = sel.options[o];
+                var v = (opt.value || '').toUpperCase();
+                if (!v || brand === 'auto' || brand === 'unknown') {
+                    opt.hidden = false;
+                    opt.disabled = false;
+                } else if (brand === 'marantz') {
+                    var hide = (v.indexOf('QUICK') !== -1) && !opt.selected;
+                    opt.hidden = hide;
+                    opt.disabled = hide;
+                } else if (brand === 'denon') {
+                    var hide = (v.indexOf('SMART') !== -1) && !opt.selected;
+                    opt.hidden = hide;
+                    opt.disabled = hide;
+                }
+            }
+        }
+    }
+
+    function filterRoomEqOptions(rPrefix, eqType) {
+        eqType = (eqType || 'auto').toLowerCase();
+        var uiPrefix = (rPrefix === 'r2_') ? 'r2_z1' : 'z1';
+        var sel = document.getElementById('room_preset_' + uiPrefix);
+        if (!sel) return;
+        for (var o = 0; o < sel.options.length; o++) {
+            var opt = sel.options[o];
+            var v = (opt.value || '').toUpperCase();
+            if (!v || v === '__CUSTOM__' || eqType === 'auto' || eqType === 'both' || eqType === 'none') {
+                opt.hidden = false;
+                opt.disabled = false;
+            } else if (eqType === 'dirac') {
+                var isDirac = (v.indexOf('SPPR') === 0 || v.indexOf('PSDIRAC') === 0);
+                opt.hidden = !isDirac && !opt.selected;
+                opt.disabled = !isDirac && !opt.selected;
+            } else if (eqType === 'audyssey') {
+                var isAud = (v.indexOf('SPPR') === 0 || v.indexOf('PSMULTEQ') === 0 || v.indexOf('PSDYNEQ') === 0);
+                opt.hidden = !isAud && !opt.selected;
+                opt.disabled = !isAud && !opt.selected;
+            }
+        }
+    }
+
     function detectReceiverCapabilities(btn, recIdx) {
         recIdx = recIdx || 1;
         var originalText = btn ? (btn.value || btn.innerHTML) : '';
@@ -955,7 +1048,15 @@
                         badge.style.display = 'inline-block';
                         badge.style.color = '#15803d';
                         var telnetNote = (data.telnet_status && data.telnet_status !== 'disabled') ? ' | Telnet: ' + data.telnet_status : '';
-                        badge.innerText = '✓ ' + (data.model || 'Receiver ' + recIdx) + ' ' + "[% 'PLUGIN_MARANTZHTTP_RECEIVER_DETECTED' | string %] " + (data.current_sound_mode || 'STEREO') + ')' + telnetNote;
+                        badge.innerText = '\u2713 ' + (data.model || 'Receiver ' + recIdx) + ' ' + "[% 'PLUGIN_MARANTZHTTP_RECEIVER_DETECTED' | string %] " + (data.current_sound_mode || 'STEREO') + ')' + telnetNote;
+                    }
+                    var brandSel = document.getElementById(rPrefix + 'receiver_brand');
+                    if (data.detected_brand && (!brandSel || brandSel.value === 'auto')) {
+                        filterBrandQuickSelects(rPrefix, data.detected_brand);
+                    }
+                    var eqSel = document.getElementById(rPrefix + 'room_eq_type');
+                    if (data.room_eq && (!eqSel || eqSel.value === 'auto')) {
+                        filterRoomEqOptions(rPrefix, data.room_eq);
                     }
                     var uiSuffix = (recIdx === 2) ? 'r2_z1' : 'z1';
                     var smSelect = document.getElementById('sound_mode_' + uiSuffix);
@@ -990,7 +1091,7 @@
                 } else if (badge) {
                     badge.style.display = 'inline-block';
                     badge.style.color = '#dc2626';
-                    badge.innerText = '✕ ' + ((data && data.error) || '[% "PLUGIN_MARANTZHTTP_RECEIVER_NOT_REACHABLE" | string %]');
+                    badge.innerText = '\u2715 ' + ((data && data.error) || '[% "PLUGIN_MARANTZHTTP_RECEIVER_NOT_REACHABLE" | string %]');
                 }
                 setTimeout(function() { if (badge) badge.style.display = 'none'; }, 6000);
             })
@@ -1028,13 +1129,16 @@
     <input type="hidden" id="active_marantz_tab" name="active_marantz_tab" value="r1">
 
     <!-- TAB NAVIGATION BAR -->
-    <div class="marantz-tab-nav">
+    <div class="marantz-tab-nav" style="justify-content: space-between; align-items: center;">
+        <div style="display: flex; gap: 6px;">
         <button type="button" class="marantz-tab-btn active" id="tab_btn_r1" onclick="switchMarantzTab('r1')">
             <span class="marantz-tab-badge">1</span> [% "PLUGIN_MARANTZHTTP_TAB_RECEIVER_1" | string %]
         </button>
         <button type="button" class="marantz-tab-btn" id="tab_btn_r2" onclick="switchMarantzTab('r2')">
             <span class="marantz-tab-badge">2</span> [% "PLUGIN_MARANTZHTTP_TAB_RECEIVER_2" | string %]
         </button>
+        </div>
+        <a href="[% webroot %]plugins/MarantzHTTP/control.html" class="stdbtn" style="padding: 5px 12px; text-decoration: none; font-weight: 600; color: #0369a1; border: 1px solid #0284c7; border-radius: 6px; background: #f0f9ff;">[% "PLUGIN_MARANTZHTTP_OPEN_CONTROL_MENU" | string %]</a>
     </div>
 
     <!-- TAB 1: RECEIVER 1 (PRIMARY) -->

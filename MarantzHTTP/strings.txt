@@ -1098,3 +1098,187 @@ PLUGIN_MARANTZHTTP_QUICK_SELECT_OVERRIDE_HINT_Z2
 	FR	Astuce : désactivez Volume à l'allumage ci-dessous si Smart/Quick Select le gère déjà.
 	ES	Consejo: desactive Volumen al encender abajo si Smart/Quick Select ya lo controla.
 	IT	Suggerimento: disattiva Volume all'accensione qui sotto se Smart/Quick Select lo gestisce già.
+
+PLUGIN_MARANTZHTTP_CONTROL_MENU
+	EN	Marantz Receiver Control
+	NL	Marantz Receiver Bediening
+	DE	Marantz Receiver Steuerung
+	FR	Contrôle Ampli Marantz
+	ES	Control de Receptor Marantz
+	IT	Controllo Sintoamplificatore Marantz
+
+PLUGIN_MARANTZHTTP_OPEN_CONTROL_MENU
+	EN	Open Receiver Control Menu
+	NL	Open Receiver Bedieningsmenu
+	DE	Receiver-Steuerungsmenü öffnen
+	FR	Ouvrir le menu de contrôle
+	ES	Abrir menú de control
+	IT	Apri menu di controllo
+
+PLUGIN_MARANTZHTTP_CONTROL_REFRESH
+	EN	Refresh
+	NL	Vernieuwen
+	DE	Aktualisieren
+	FR	Actualiser
+	ES	Actualizar
+	IT	Aggiorna
+
+PLUGIN_MARANTZHTTP_CONTROL_SETTINGS
+	EN	Settings
+	NL	Instellingen
+	DE	Einstellungen
+	FR	Paramètres
+	ES	Ajustes
+	IT	Impostazioni
+
+PLUGIN_MARANTZHTTP_CONTROL_POWER
+	EN	Power
+	NL	Voeding
+	DE	Strom
+	FR	Alimentation
+	ES	Encendido
+	IT	Alimentazione
+
+PLUGIN_MARANTZHTTP_CONTROL_POWER_ON
+	EN	Power On
+	NL	Inschakelen
+	DE	Einschalten
+	FR	Allumer
+	ES	Encender
+	IT	Accendi
+
+PLUGIN_MARANTZHTTP_CONTROL_STANDBY
+	EN	Zone Standby
+	NL	Zone Standby
+	DE	Zone Standby
+	FR	Veille Zone
+	ES	Reposo Zona
+	IT	Standby Zona
+
+PLUGIN_MARANTZHTTP_CONTROL_ALL_STANDBY
+	EN	All Zones Off
+	NL	Alles Standby
+	DE	Alle Zonen Aus
+	FR	Tout éteindre
+	ES	Apagar Todo
+	IT	Spegni Tutto
+
+PLUGIN_MARANTZHTTP_CONTROL_VOLUME
+	EN	Volume
+	NL	Volume
+	DE	Lautstärke
+	FR	Volume
+	ES	Volumen
+	IT	Volume
+
+PLUGIN_MARANTZHTTP_CONTROL_MUTE
+	EN	Mute
+	NL	Dempen
+	DE	Stumm
+	FR	Muet
+	ES	Silenciar
+	IT	Muto
+
+PLUGIN_MARANTZHTTP_CONTROL_UNMUTE
+	EN	Unmute
+	NL	Geluid aan
+	DE	Ton ein
+	FR	Rétablir le son
+	ES	Activar sonido
+	IT	Riattiva audio
+
+PLUGIN_MARANTZHTTP_CONTROL_SOURCE
+	EN	Input Source
+	NL	Ingangsbron
+	DE	Eingangsquelle
+	FR	Source d'entrée
+	ES	Fuente de entrada
+	IT	Sorgente di ingresso
+
+PLUGIN_MARANTZHTTP_CONTROL_SOUND_MODE
+	EN	Sound Mode
+	NL	Geluidsmodus
+	DE	Klangmodus
+	FR	Mode sonore
+	ES	Modo de sonido
+	IT	Modalità audio
+
+PLUGIN_MARANTZHTTP_CONTROL_ROOM_PRESETS
+	EN	Dirac Live & Audyssey
+	NL	Dirac Live & Audyssey
+	DE	Dirac Live & Audyssey
+	FR	Dirac Live & Audyssey
+	ES	Dirac Live y Audyssey
+	IT	Dirac Live e Audyssey
+
+PLUGIN_MARANTZHTTP_CONTROL_CONNECTION
+	EN	Connection
+	NL	Verbinding
+	DE	Verbindung
+	FR	Connexion
+	ES	Conexión
+	IT	Connessione
+
+PLUGIN_MARANTZHTTP_CONTROL_PLAYER
+	EN	Bound Player
+	NL	Gekoppelde speler
+	DE	Verknüpfter Player
+	FR	Lecteur associé
+	ES	Reproductor vinculado
+	IT	Lettore associato
+
+PLUGIN_MARANTZHTTP_CONTROL_EXTRAS
+	EN	Sleep Timer, Dimmer & Eco
+	NL	Slaaptimer, Dimmer & Eco
+	DE	Sleep-Timer, Dimmer & Eco
+	FR	Minuterie, Écran & Éco
+	ES	Temporizador, Atenuador y Eco
+	IT	Sleep Timer, Dimmer ed Eco
+
+PLUGIN_MARANTZHTTP_RECEIVER_BRAND
+	EN	Receiver Brand (Smart / Quick Select)
+	NL	Receivermerk (Smart / Quick Select)
+	DE	Receiver-Marke (Smart / Quick Select)
+	FR	Marque du récepteur (Smart / Quick Select)
+	ES	Marca del receptor (Smart / Quick Select)
+	IT	Marca del sintoamplificatore (Smart / Quick Select)
+
+PLUGIN_MARANTZHTTP_RECEIVER_BRAND_DESC
+	EN	Auto-detects Marantz vs Denon from the receiver and hides Smart Select or Quick Select buttons that do not match.
+	NL	Detecteert automatisch Marantz of Denon op basis van de receiver en verbergt niet-passende Smart Select- of Quick Select-knoppen.
+	DE	Erkennt automatisch Marantz oder Denon und blendet unpassende Smart-Select- oder Quick-Select-Tasten aus.
+	FR	Détecte automatiquement Marantz ou Denon et masque les boutons Smart Select ou Quick Select non correspondants.
+	ES	Detecta automáticamente Marantz o Denon y oculta los botones Smart Select o Quick Select que no correspondan.
+	IT	Rileva automaticamente Marantz o Denon e nasconde i pulsanti Smart Select o Quick Select non corrispondenti.
+
+PLUGIN_MARANTZHTTP_ROOM_EQ_TYPE
+	EN	Room Calibration (Dirac / Audyssey)
+	NL	Kamercorrectie (Dirac / Audyssey)
+	DE	Raumkorrektur (Dirac / Audyssey)
+	FR	Calibration acoustique (Dirac / Audyssey)
+	ES	Calibración de sala (Dirac / Audyssey)
+	IT	Calibrazione ambientale (Dirac / Audyssey)
+
+PLUGIN_MARANTZHTTP_ROOM_EQ_TYPE_DESC
+	EN	Choose whether the control menu shows only Dirac Live, only Audyssey (incl. Dynamic Volume), both, or hides room presets.
+	NL	Kies of het bedieningsmenu alleen Dirac Live, alleen Audyssey (incl. Dynamic Volume), beide toont of kamercorrectie verbergt.
+	DE	Wählen Sie, ob im Bedienmenü nur Dirac Live, nur Audyssey (inkl. Dynamic Volume), beide oder keine angezeigt werden.
+	FR	Choisissez si le menu affiche uniquement Dirac Live, uniquement Audyssey (avec Dynamic Volume), les deux, ou les masque.
+	ES	Elija si el menú de control muestra solo Dirac Live, solo Audyssey (incl. Dynamic Volume), ambos o los oculta.
+	IT	Scegli se il menu di controllo mostra solo Dirac Live, solo Audyssey (incl. Dynamic Volume), entrambi o li nasconde.
+
+PLUGIN_MARANTZHTTP_OPTION_AUTO
+	EN	Auto-detect
+	NL	Automatisch detecteren
+	DE	Automatisch erkennen
+	FR	Détection automatique
+	ES	Detección automática
+	IT	Rilevamento automatico
+
+PLUGIN_MARANTZHTTP_OPTION_NONE
+	EN	None / Hidden
+	NL	Geen / Verbergen
+	DE	Keine / Ausblenden
+	FR	Aucun / Masqué
+	ES	Ninguno / Oculto
+	IT	Nessuno / Nascosto

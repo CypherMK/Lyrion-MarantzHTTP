@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.4.0';
+our $VERSION = '2.5.0';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -26,6 +26,9 @@ my %RECEIVER_DEFAULTS = (
     standby_poll_interval => 15,
     telnet_enabled        => 0,
     telnet_port           => 23,
+    custom_names          => '',
+    receiver_brand        => 'auto',
+    room_eq_type          => 'auto',
 );
 
 my %ZONE_DEFAULTS = (
@@ -116,7 +119,7 @@ sub _allChangePrefKeys {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @keys, 'r2_enabled' if $rec == 2;
-        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port ip port);
+        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names receiver_brand room_eq_type ip port);
         for my $zone (@ZONES) {
             my @props = qw(
                 mac power_on source quick_select startup_delay
@@ -152,6 +155,13 @@ my %last_lms_mute_tx;
 my %receiver_power_state;     # 'ON' or 'STANDBY'
 my %receiver_source_state;    # last reported source (e.g. 'SAT/CBL')
 my %receiver_surround_state;  # last reported surround mode (e.g. 'STEREO')
+my %receiver_volume_state;    # last reported volume (0..98)
+my %receiver_mute_state;      # last reported mute (0 or 1)
+my %http_poll_in_flight;      # per "$rec:$zone" in-flight HTTP poll guard
+my %receiver_model_state;     # per rec: detected ModelName / FriendlyName
+my %receiver_brand_detected;  # per rec: 'marantz' or 'denon'
+my %receiver_roomeq_detected; # per rec: { dirac => 0|1, audyssey => 0|1 }
+my %deviceinfo_probed;        # per rec: epoch of last /goform/Deviceinfo.xml probe
 my %zone_is_playing;          # 1 if currently active/playing in this zone
 my %zone_awaiting_resume;     # 1 if zone was auto-paused
 my %internal_auto_pause;      # 1 while executing fail-safe auto-pause
@@ -456,6 +466,12 @@ sub initPlugin {
         }
     };
 
+    # Register Lyrion Web & Player Control Menu (CLI, JSON-RPC, Web UI & Jive Extras)
+    eval {
+        require Plugins::MarantzHTTP::Control;
+        Plugins::MarantzHTTP::Control::register();
+    };
+
     _infoLog(sprintf("MarantzHTTP v$VERSION initialized. Receiver 1: %s:%s (Telnet push: %s)",
         _getTargetIp(1) || '[Not Configured]', _getTargetPort(1),
         _getReceiverPref(1, 'telnet_enabled') ? 'ENABLED port ' . _getTelnetPort(1) : 'DISABLED'));
@@ -482,6 +498,7 @@ sub shutdownPlugin {
     stopPollingTimer();
     _cancelAllZoneTimers();
     _cancelAllIdleTimers();
+    %http_poll_in_flight = ();
     require Slim::Utils::Timers;
     for my $mac (keys %sync_unlock_timers) {
         if (my $cb = delete $sync_unlock_timers{$mac}) {
@@ -739,7 +756,7 @@ sub _getClientForReceiverZone {
         return undef;
     }
 
-    if ($rec == 1 && $zone eq 'MV') {
+    if ($rec == 1 && $zone eq 'MV' && scalar(@clients) <= 1) {
         my $mac_z2 = _normalizeMac($prefs->get('mac_z2'));
         my $r2_on  = $prefs->get('r2_enabled') ? 1 : 0;
         my $r2_z1  = $r2_on ? _normalizeMac($prefs->get('r2_mac_z1')) : '';
@@ -988,6 +1005,12 @@ sub _sendPowerSourceAndVolume {
     my $max_audio_setup_delay = $base_delay;
     my $quick_cmd             = _formatQuickSelectCmd(_getZonePref($rec, $zone, 'quick_select'), $zone);
 
+    # Guard: if Auto Power On is disabled and AVR is known to be in STANDBY, do not send wake-prone commands
+    if (! _cleanCmdParam($power_cmd) && !$is_already_on && ($receiver_power_state{$state_key} || '') eq 'STANDBY') {
+        _debugLog("[ACTION OUT] Receiver $rec Zone $zone is in STANDBY and Auto Power-On is disabled; skipping source/audio/volume commands.");
+        return;
+    }
+
     # 1. Power ON command
     if (my $cleaned_power = _cleanCmdParam($power_cmd)) {
         _debugLog("[ACTION OUT] Receiver $rec: Dispatching Power-ON command: $cleaned_power");
@@ -1090,8 +1113,8 @@ sub _applyLmsVolumeSync {
     $last_marantz_synced_vol{$mac}    = $vol;
     $last_marantz_vol_sync_time{$mac} = time();
     _debugLog("$log_msg $mac") if $log_msg;
-    eval { $client->execute(['mixer', 'volume', $vol]); };
-    eval { $client->volume($vol); };
+    my $exec_ok = eval { $client->execute(['mixer', 'volume', $vol]); 1 };
+    eval { $client->volume($vol); } unless $exec_ok;
     require Slim::Utils::Timers;
     if (my $old_timer = delete $sync_unlock_timers{$mac}) {
         eval { Slim::Utils::Timers::killTimers(undef, $old_timer); };
@@ -1177,11 +1200,15 @@ sub _loadAndPlayPlaylist {
         eval { $client->execute(['playlist', 'play', $url_to_play]); };
     } else {
         _infoLog("[AUTOPLAY TASK] Playlist afspelen via playlistcontrol / title: $playlist");
+        my $before_cnt = eval { Slim::Player::Playlist::count($client) } || 0;
         eval {
             require Slim::Control::Request;
             Slim::Control::Request::executeRequest($client, ['playlistcontrol', 'cmd:load', "playlist_name:$playlist"]);
         };
-        eval { $client->execute(['playlist', 'play', $playlist]); };
+        my $after_cnt = eval { Slim::Player::Playlist::count($client) } || 0;
+        if ($after_cnt == 0 || $after_cnt == $before_cnt) {
+            eval { $client->execute(['playlist', 'play', $playlist]); };
+        }
     }
 
     eval { $client->execute(['playlist', 'shuffle', $shuffle ? 1 : 0]); };
@@ -1742,11 +1769,13 @@ sub pollReceiverZones {
 
     for my $zone (@ZONES) {
         my $client = _getClientForReceiverZone($rec, $zone);
-        next unless $client;
+        my $force_control = $Plugins::MarantzHTTP::Control::POLL_WITHOUT_CLIENT ? 1 : 0;
+        next unless $client || $force_control;
         if ($zone eq 'Z2') {
             next unless (_getZonePref($rec, 'Z2', 'mac') ||
                          _getZonePref($rec, 'Z2', 'power_on') ||
-                         _getZonePref($rec, 'Z2', 'play_playlist_on_power'));
+                         _getZonePref($rec, 'Z2', 'play_playlist_on_power') ||
+                         $force_control);
         }
         my $zone_label = ($zone eq 'MV') ? 'Main Zone' : 'Zone 2';
         _debugLog("[POLL OUT] Polling Receiver $rec $zone_label XML status from $ip:$port...");
@@ -1760,13 +1789,132 @@ sub pollActiveMarantzZones {
     }
 }
 
+sub detectBrandFromText {
+    my $text = shift;
+    return '' unless defined $text && $text ne '';
+    return 'denon'   if $text =~ /(?:\bdenon\b|\bavr-|\bavc-|\bdra-|\bdnr-)/i;
+    return 'marantz' if $text =~ /(?:\bmarantz\b|\bcinema\s*\d+|\bsr\d{3,4}\b|\bnr\d{3,4}\b|\bav\d{2,4}\b|\bmodel\s*\d+|\bpm\d+|\bm-cr)/i;
+    return '';
+}
+
+sub _recordReceiverDeviceInfo {
+    my ($rec, $content) = @_;
+    return unless defined $content && $content ne '';
+    $rec = ($rec && $rec == 2) ? 2 : 1;
+
+    my $model = _extractFirstXmlTag($content, qw(ModelName ManualModelName DeviceModel FriendlyName));
+    if (defined $model && $model ne '') {
+        $model =~ s/^\s+|\s+$//g;
+        $receiver_model_state{$rec} = $model if $model ne '';
+    }
+
+    my $brand_code = _extractXmlTagValue($content, 'BrandCode');
+    my $detected = '';
+    if (defined $brand_code && $brand_code =~ /^\s*(\d+)\s*$/) {
+        $detected = 'denon'   if int($1) == 0;
+        $detected = 'marantz' if int($1) == 1;
+    }
+    if (!$detected) {
+        for my $candidate (
+            _extractXmlTagValue($content, 'ModelName'),
+            _extractXmlTagValue($content, 'ManualModelName'),
+            _extractXmlTagValue($content, 'DeviceModel'),
+            _extractXmlTagValue($content, 'FriendlyName'),
+        ) {
+            my $b = detectBrandFromText($candidate);
+            if ($b) { $detected = $b; last; }
+        }
+    }
+    $receiver_brand_detected{$rec} = $detected if $detected;
+
+    if ($content =~ /<Dirac(?:Live|Slot)?\b[^>]*>(?:<value>)?\s*(1|2|3|SLOT\s*[123]|ON)\b/i) {
+        $receiver_roomeq_detected{$rec}{dirac} = 1;
+    }
+    if ($content =~ /<(?:MultEQ|Audyssey)\b[^>]*>(?:<value>)?\s*(AUDYSSEY|FLAT|BYP\.?LR|REFERENCE|ON)\b/i) {
+        $receiver_roomeq_detected{$rec}{audyssey} = 1;
+    }
+}
+
+sub _probeDeviceInfoOnce {
+    my ($rec, $ip, $port) = @_;
+    return if $receiver_brand_detected{$rec};
+    my $now = time();
+    return if $deviceinfo_probed{$rec} && ($now - $deviceinfo_probed{$rec}) < 300;
+    $deviceinfo_probed{$rec} = $now;
+
+    my $url = "http://$ip:$port/goform/Deviceinfo.xml";
+    eval {
+        require Slim::Networking::SimpleAsyncHTTP;
+        my $http = Slim::Networking::SimpleAsyncHTTP->new(
+            sub {
+                my $res = shift;
+                my $c = eval { $res->content() } || eval { $res->result() } || '';
+                _recordReceiverDeviceInfo($rec, $c) if $c;
+            },
+            sub {},
+            { timeout => 3 }
+        );
+        $http->get($url);
+    };
+}
+
+sub getEffectiveReceiverBrand {
+    my $rec = shift || 1;
+    $rec = ($rec && $rec == 2) ? 2 : 1;
+    my $pref = lc(_getReceiverPref($rec, 'receiver_brand') || 'auto');
+    return $pref if $pref eq 'marantz' || $pref eq 'denon';
+    return $receiver_brand_detected{$rec} if $receiver_brand_detected{$rec};
+
+    for my $z ('MV', 'Z2') {
+        my $qs = uc(_getZonePref($rec, $z, 'quick_select') || '');
+        return 'marantz' if $qs =~ /^(?:MS|Z2)SMART/;
+        return 'denon'   if $qs =~ /^(?:MS|Z2)QUICK/;
+    }
+    return 'unknown';
+}
+
+sub getEffectiveRoomEq {
+    my $rec = shift || 1;
+    $rec = ($rec && $rec == 2) ? 2 : 1;
+    my $pref = lc(_getReceiverPref($rec, 'room_eq_type') || 'auto');
+    return $pref if $pref =~ /^(?:dirac|audyssey|both|none)$/;
+
+    my $det = $receiver_roomeq_detected{$rec};
+    if ($det) {
+        return 'both'     if $det->{dirac} && $det->{audyssey};
+        return 'dirac'    if $det->{dirac};
+        return 'audyssey' if $det->{audyssey};
+    }
+
+    my $rp = uc(_getZonePref($rec, 'MV', 'room_preset') || '');
+    return 'dirac'    if $rp =~ /^PSDIRAC/;
+    return 'audyssey' if $rp =~ /^PS(?:MULTEQ|DYNEQ|DYNVOL)/;
+    return 'both';
+}
+
+sub getDetectedReceiverModel {
+    my $rec = shift || 1;
+    $rec = ($rec && $rec == 2) ? 2 : 1;
+    return $receiver_model_state{$rec} || '';
+}
+
 sub _queryMarantzStatus {
     my ($rec, $ip, $port, $zone, $endpoint, $client) = @_;
+    my $state_key = "$rec:$zone";
+    my $now_hires = _hiresTime();
+    if ($http_poll_in_flight{$state_key} && ($now_hires - $http_poll_in_flight{$state_key}) < 8) {
+        _debugLog("[POLL SKIP] Receiver $rec Zone $zone HTTP poll already in flight.");
+        return;
+    }
+    $http_poll_in_flight{$state_key} = $now_hires;
+    _probeDeviceInfoOnce($rec, $ip, $port) unless $receiver_brand_detected{$rec};
+
     my $url = "http://$ip:$port/goform/$endpoint";
 
     require Slim::Networking::SimpleAsyncHTTP;
     my $http = Slim::Networking::SimpleAsyncHTTP->new(
         sub {
+            delete $http_poll_in_flight{$state_key};
             my $res = shift;
             my $content = eval { $res->content() } || eval { $res->result() } || '';
             $receiver_http_errors{$rec} = 0;
@@ -1781,12 +1929,14 @@ sub _queryMarantzStatus {
                 my $fallback_url = "http://$ip:$port/goform/$fallback_endpoint";
                 my $http_fallback = Slim::Networking::SimpleAsyncHTTP->new(
                     sub {
+                        delete $http_poll_in_flight{$state_key};
                         my $res2 = shift;
                         my $c2 = eval { $res2->content() } || eval { $res2->result() } || '';
                         $receiver_http_errors{$rec} = 0;
                         _handleMarantzXmlResponse($rec, $c2, $zone, $client);
                     },
                     sub {
+                        delete $http_poll_in_flight{$state_key};
                         $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
                         _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
                     },
@@ -1794,6 +1944,7 @@ sub _queryMarantzStatus {
                 );
                 $http_fallback->get($fallback_url);
             } else {
+                delete $http_poll_in_flight{$state_key};
                 $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
                 _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
             }
@@ -2159,7 +2310,7 @@ sub _sendTelnetRaw {
 
 sub _sendTelnetInitialQueries {
     my $rec = shift || 1;
-    my @queries = ('ZM?', 'MV?', 'MU?', 'SI?', 'MS?');
+    my @queries = ('ZM?', 'MV?', 'MU?', 'SI?', 'MS?', 'PSDIRAC ?', 'PSMULTEQ ?');
     if (_getZonePref($rec, 'Z2', 'mac') ||
         _getZonePref($rec, 'Z2', 'power_on') ||
         _getZonePref($rec, 'Z2', 'play_playlist_on_power')) {
@@ -2266,7 +2417,7 @@ sub parseTelnetLine {
     if ($u =~ /^Z2([A-Z0-9\/ _-]+)$/) {
         my $sub = $1;
         $sub =~ s/^\s+|\s+$//g;
-        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|SMART|FAVORITE|SLP)/) {
+        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|SMART|FAVORITE|SLP|HDMIAUDIO|TONE|BASS|TREBLE|BAS|TRE|DYNVOL|DYNEQ|DIRAC|MULTEQ)/) {
             return { zone => 'Z2', input => $sub };
         }
     }
@@ -2278,14 +2429,19 @@ sub _handleTelnetLine {
     my ($rec, $line) = @_;
     _debugLog("[TELNET RX] Receiver $rec: '$line'");
 
+    if ($line =~ /^PSDIRAC\s+(?:1|2|3)\b/i) {
+        $receiver_roomeq_detected{$rec}{dirac} = 1;
+    } elsif ($line =~ /^PS(?:MULTEQ:(?:AUDYSSEY|FLAT|BYP\.?LR)|DYNEQ\s+ON|DYNVOL\s+(?:LIT|MED|HEV))\b/i) {
+        $receiver_roomeq_detected{$rec}{audyssey} = 1;
+    }
+
     my $parsed = parseTelnetLine($line);
     return unless $parsed;
 
     my @target_zones = ($parsed->{zone} eq 'ALL') ? @ZONES : ($parsed->{zone});
     for my $zone (@target_zones) {
         my $client = _getClientForReceiverZone($rec, $zone);
-        next unless $client;
-        if ($zone eq 'Z2') {
+        if ($zone eq 'Z2' && !$client) {
             next unless (_getZonePref($rec, 'Z2', 'mac') ||
                          _getZonePref($rec, 'Z2', 'power_on') ||
                          _getZonePref($rec, 'Z2', 'play_playlist_on_power'));
@@ -2373,7 +2529,7 @@ sub _extractMuteFromXml {
 
 sub _handleMarantzXmlResponse {
     my ($rec, $content, $zone, $client) = @_;
-    return unless $content && $client;
+    return unless $content;
 
     my $raw_power = ($zone eq 'Z2')
         ? _extractFirstXmlTag($content, qw(Zone2Power zone2Power zonePower Power))
@@ -2397,6 +2553,7 @@ sub _handleMarantzXmlResponse {
         }
     }
 
+    _recordReceiverDeviceInfo($rec, $content);
     my $vol  = _extractVolumeFromXml($content, $zone);
     my $mute = _extractMuteFromXml($content, $zone);
 
@@ -2528,10 +2685,10 @@ sub _evaluateFailSafeState {
 
 sub _applyMarantzZoneState {
     my ($rec, $zone, $client, $state, $origin) = @_;
-    return unless $state && $client;
+    return unless $state;
 
     $origin ||= 'http';
-    my $client_name = _clientName($client);
+    my $client_name = $client ? _clientName($client) : 'unbound';
     my $state_key   = "$rec:$zone";
 
     my $raw_power    = $state->{power};
@@ -2539,6 +2696,15 @@ sub _applyMarantzZoneState {
     my $raw_surround = $state->{surround};
     $raw_surround = uc($raw_surround) if defined $raw_surround && $raw_surround ne '';
     $receiver_surround_state{$state_key} = $raw_surround if defined $raw_surround && $raw_surround ne '';
+    if (defined $state->{volume}) {
+        my $rv = int($state->{volume});
+        $rv = 0  if $rv < 0;
+        $rv = 98 if $rv > 98;
+        $receiver_volume_state{$state_key} = $rv;
+    }
+    if (defined $state->{mute}) {
+        $receiver_mute_state{$state_key} = $state->{mute} ? 1 : 0;
+    }
 
     my $prev_power  = $receiver_power_state{$state_key}  || 'UNKNOWN';
     my $prev_source = $receiver_source_state{$state_key} || 'UNKNOWN';
@@ -2576,15 +2742,17 @@ sub _applyMarantzZoneState {
     if ($power_turned_on) {
         if ($in_startup_grace) {
             _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON). Startup-grace actief; dubbele startup-commando's overgeslagen.");
+        } elsif (defined $effective_input && $effective_input ne '' && !$source_matches) {
+            _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone ingeschakeld op andere bron ('$effective_input' != '$configured_source'). Auto-play & Lyrion audio-instellingen overgeslagen.");
         } else {
             _infoLog("[POWER EVENT] ($origin) Receiver $rec Zone $zone is ingeschakeld (STANDBY -> ON)!");
             $last_startup_dispatch_time{$state_key} = $now_hires;
 
-            if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
+            if (_getZonePref($rec, $zone, 'play_playlist_on_power') && $source_matches) {
                 my $qs_cmd  = _formatQuickSelectCmd(_getZonePref($rec, $zone, 'quick_select'), $zone);
                 my $sel_cmd = $qs_cmd || _cleanCmdParam($configured_source);
                 my $sel_lbl = $qs_cmd ? 'Smart/Quick Select' : 'Source Switch';
-                if ($sel_cmd) {
+                if ($sel_cmd && !defined $effective_input) {
                     my ($ip, $port) = (_getTargetIp($rec), _getTargetPort($rec));
                     if ($ip) {
                         _infoLog("[POWER EVENT] Receiver $rec: $sel_lbl bekrachtigen: $sel_cmd");
@@ -2595,7 +2763,7 @@ sub _applyMarantzZoneState {
 
             _applyStartupAudioSettings($rec, $zone, 'POWER EVENT', 'bekrachtigen voor Hoofdzone');
 
-            if (_getZonePref($rec, $zone, 'play_playlist_on_power')) {
+            if ($client && _getZonePref($rec, $zone, 'play_playlist_on_power')) {
                 _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec AVR Power-On Detected", 1.2);
             }
         }
@@ -2616,7 +2784,7 @@ sub _applyMarantzZoneState {
             $last_startup_dispatch_time{$state_key} = $now_hires;
             _applyStartupAudioSettings($rec, $zone, 'SOURCE EVENT', 'bekrachtigen voor Lyrion');
 
-            if (_getZonePref($rec, $zone, 'play_playlist_on_power') && !$client->isPlaying()) {
+            if ($client && _getZonePref($rec, $zone, 'play_playlist_on_power') && !$client->isPlaying()) {
                 _playConfiguredPlaylist($client, $rec, $zone, "Receiver $rec Source Switched to Lyrion", 1.0);
             }
         }
@@ -2625,6 +2793,8 @@ sub _applyMarantzZoneState {
     _debugLog(sprintf("[%s STATE] Receiver %d Zone %s: Power='%s' | Source='%s' (configured='%s', match=%d)",
         uc($origin), $rec, $zone, $raw_power // ($receiver_power_state{$state_key} || 'N/A'),
         $effective_input // 'N/A', $configured_source // 'N/A', $source_matches));
+
+    return unless $client;
 
     # 1. Mute Sync: Marantz -> Lyrion (run before Volume Sync so muted state does not fight mixer volume)
     my $effective_mute = _getClientMute($client);
@@ -2715,6 +2885,351 @@ sub _isSourceMatch {
     return 1 if $c eq $r;
     return 1 if length($c) >= 4 && length($r) >= 4 && (index($r, $c) == 0 || index($c, $r) == 0);
     return 0;
+}
+
+
+# --------------------------------------------------------------------------
+# Custom Input Names & Lyrion Receiver Control Menu API (v2.5.0)
+# --------------------------------------------------------------------------
+sub _normalizeSourceKey {
+    my $src = uc(defined $_[0] ? $_[0] : '');
+    $src =~ s/^\s+|\s+$//g;
+    $src =~ s/^(?:SI|Z2)//;
+    $src =~ s/[^A-Z0-9]//g;
+    my %aliases = (
+        'CBLSAT'      => 'SATCBL',
+        'SATCBL'      => 'SATCBL',
+        'MEDIAPLAYER' => 'MPLAY',
+        'MPLAY'       => 'MPLAY',
+        'BLURAY'      => 'BD',
+        'BD'          => 'BD',
+        'TVAUDIO'     => 'TV',
+        'TV'          => 'TV',
+        'BLUETOOTH'   => 'BT',
+        'BT'          => 'BT',
+        'USBIPOD'     => 'USB',
+        'USB'         => 'USB',
+        'GAME1'       => 'GAME',
+        'GAME'        => 'GAME',
+    );
+    return $aliases{$src} || $src;
+}
+
+sub parseCustomInputNames {
+    my $raw = shift;
+    my %map;
+    return \%map unless defined $raw && $raw ne '';
+
+    for my $pair (split /[;\r\n,]+/, $raw) {
+        $pair =~ s/^\s+|\s+$//g;
+        next unless $pair =~ /^([^=]+?)\s*=\s*(.+)$/;
+        my ($k, $v) = ($1, $2);
+        $v =~ s/^\s+|\s+$//g;
+        next unless $v ne '';
+        my $norm = _normalizeSourceKey($k);
+        $map{$norm} = $v if $norm ne '';
+    }
+    return \%map;
+}
+
+sub getCustomInputLabel {
+    my ($rec, $cmd, $fallback) = @_;
+    my $raw = _getReceiverPref($rec || 1, 'custom_names');
+    my $map = parseCustomInputNames($raw);
+    my $norm = _normalizeSourceKey($cmd);
+    return $map->{$norm} if $norm ne '' && exists $map->{$norm};
+    return $fallback;
+}
+
+sub _formatZoneVolumeDb {
+    my $vol = shift;
+    return '--' unless defined $vol && $vol =~ /^\d+$/;
+    my $v = int($vol);
+    $v = 0  if $v < 0;
+    $v = 98 if $v > 98;
+    my $db = $v - 80;
+    return ($db > 0 ? "+$db dB" : "$db dB");
+}
+
+sub getControlSnapshot {
+    my ($rec, $zone) = @_;
+    $rec  = ($rec && $rec == 2) ? 2 : 1;
+    $zone = ($zone && uc($zone) eq 'Z2') ? 'Z2' : 'MV';
+
+    my $state_key = "$rec:$zone";
+    my $ip        = _getTargetIp($rec);
+    my $port      = _getTargetPort($rec);
+    my $enabled   = _isReceiverEnabled($rec);
+    my $client    = _getClientForReceiverZone($rec, $zone);
+    my $max_vol   = _getZoneMaxVolume($rec, $zone);
+
+    my $vol = $receiver_volume_state{$state_key};
+    if (!defined($vol) && $client) {
+        my $cv = eval { $client->volume() };
+        $vol = abs(int($cv)) if defined $cv;
+    }
+
+    my $mute = $receiver_mute_state{$state_key};
+    if (!defined($mute) && $client) {
+        $mute = _getClientMute($client);
+    }
+
+    my $idle_remaining;
+    if ($zone_idle_timers{$state_key} && $zone_idle_start_time{$state_key}) {
+        my $timeout_min = _getZonePref($rec, $zone, 'idle_timeout') || 10;
+        my $elapsed = time() - $zone_idle_start_time{$state_key};
+        my $rem = int($timeout_min * 60 - $elapsed);
+        $idle_remaining = $rem > 0 ? $rem : 0;
+    }
+
+    return {
+        receiver          => $rec,
+        zone              => $zone,
+        zone_label        => ($zone eq 'Z2' ? 'Zone 2' : 'Main Zone'),
+        enabled           => $enabled ? 1 : 0,
+        ip                => $ip || '',
+        port              => $port || '8080',
+        telnet_status     => getTelnetStatus($rec),
+        model             => getDetectedReceiverModel($rec),
+        brand             => getEffectiveReceiverBrand($rec),
+        room_eq           => getEffectiveRoomEq($rec),
+        power             => $receiver_power_state{$state_key} || 'UNKNOWN',
+        source            => $receiver_source_state{$state_key} || '',
+        configured_source => _getZonePref($rec, $zone, 'source') || '',
+        surround          => ($zone eq 'MV') ? ($receiver_surround_state{$state_key} || '') : '',
+        volume            => defined($vol) ? int($vol) : undef,
+        volume_db         => _formatZoneVolumeDb($vol),
+        max_volume        => $max_vol,
+        mute              => defined($mute) ? ($mute ? 1 : 0) : 0,
+        client_id         => $client ? _clientMac($client) : '',
+        client_name       => $client ? _clientName($client) : '',
+        idle_remaining    => $idle_remaining,
+    };
+}
+
+sub getAllControlSnapshots {
+    my @list;
+    for my $rec (@RECEIVERS) {
+        next if $rec == 2 && !$prefs->get('r2_enabled');
+        next unless _getTargetIp($rec);
+        for my $zone (@ZONES) {
+            push @list, getControlSnapshot($rec, $zone);
+        }
+    }
+    if (!@list) {
+        push @list, getControlSnapshot(1, 'MV');
+    }
+    return \@list;
+}
+
+sub refreshZoneStatus {
+    my ($rec, $zone) = @_;
+    $rec = ($rec && $rec == 2) ? 2 : 1;
+    return 0 unless _isReceiverEnabled($rec);
+
+    my $ip   = _getTargetIp($rec);
+    my $port = _getTargetPort($rec);
+    return 0 unless $ip;
+
+    if (_isTelnetConnected($rec)) {
+        _sendTelnetInitialQueries($rec);
+    }
+
+    my @zones = $zone ? (($zone eq 'Z2') ? ('Z2') : ('MV')) : @ZONES;
+    for my $z (@zones) {
+        my $client = _getClientForReceiverZone($rec, $z);
+        _queryMarantzStatus($rec, $ip, $port, $z, $ZONE_STATUS_ENDPOINTS{$z}, $client);
+    }
+    return 1;
+}
+
+sub dispatchControlCommand {
+    my ($rec, $zone, $action, $value) = @_;
+    $rec    = ($rec && $rec == 2) ? 2 : 1;
+    $zone   = ($zone && uc($zone) eq 'Z2') ? 'Z2' : 'MV';
+    $action = lc(defined $action ? $action : '');
+    $action =~ s/^\s+|\s+$//g;
+
+    return { ok => 0, error => "Receiver $rec is not enabled or IP is missing" }
+        unless _isReceiverEnabled($rec);
+
+    my $ip   = _getTargetIp($rec);
+    my $port = _getTargetPort($rec);
+    return { ok => 0, error => "Receiver $rec IP is not configured" } unless $ip;
+
+    my $state_key = "$rec:$zone";
+    my $client    = _getClientForReceiverZone($rec, $zone);
+    my $raw_cmd   = '';
+    my $label     = 'Control Menu';
+
+    if ($action eq 'power') {
+        my $v = lc(defined $value ? $value : 'toggle');
+        if ($v eq 'toggle') {
+            my $cur = $receiver_power_state{$state_key} || 'STANDBY';
+            $v = ($cur eq 'ON') ? 'off' : 'on';
+        }
+        if ($v eq 'on' || $v eq '1') {
+            $raw_cmd = ($zone eq 'Z2') ? 'Z2ON' : 'ZMON';
+            $label   = 'Control Power On';
+            $receiver_power_state{$state_key} = 'ON';
+            _cancelIdlePowerOff($state_key);
+        } elsif ($v eq 'standby_all' || $v eq 'all_off') {
+            $raw_cmd = 'PWSTANDBY';
+            $label   = 'Control System Standby';
+            $receiver_power_state{"$rec:MV"} = 'STANDBY';
+            $receiver_power_state{"$rec:Z2"} = 'STANDBY';
+            $zone_is_playing{"$rec:MV"}      = 0;
+            $zone_is_playing{"$rec:Z2"}      = 0;
+        } elsif ($v eq 'off' || $v eq 'standby' || $v eq '0') {
+            $raw_cmd = ($zone eq 'Z2') ? 'Z2OFF' : 'ZMOFF';
+            $label   = 'Control Standby';
+            $receiver_power_state{$state_key} = 'STANDBY';
+            $zone_is_playing{$state_key}      = 0;
+        } else {
+            return { ok => 0, error => "Invalid power action '$v'" };
+        }
+    } elsif ($action eq 'volume') {
+        my $v_str = defined $value ? "$value" : '';
+        $v_str =~ s/^\s+|\s+$//g;
+        my $max_vol = _getZoneMaxVolume($rec, $zone);
+        my $target_vol;
+        if ($v_str =~ /^([+-]\d+)$/) {
+            my $cur = defined($receiver_volume_state{$state_key})
+                ? $receiver_volume_state{$state_key}
+                : ($client ? abs(int($client->volume() || 0)) : 40);
+            $target_vol = $cur + int($1);
+        } elsif ($v_str =~ /^\d+$/) {
+            $target_vol = int($v_str);
+        } else {
+            return { ok => 0, error => "Invalid volume value '$v_str'" };
+        }
+        $target_vol = 0        if $target_vol < 0;
+        $target_vol = $max_vol if $target_vol > $max_vol;
+
+        $raw_cmd = ($zone eq 'Z2' ? 'Z2' : 'MV') . sprintf('%02d', $target_vol);
+        $label   = 'Control Volume';
+        $receiver_volume_state{$state_key} = $target_vol;
+        $last_lms_vol_tx{$state_key}       = { vol => $target_vol, time => _hiresTime() };
+        if ($client && _getReceiverPref($rec, 'sync_volume')) {
+            _applyLmsVolumeSync($client, $target_vol, _hiresTime() + 1.5, "[CONTROL MENU] Syncing LMS volume to $target_vol for");
+        }
+    } elsif ($action eq 'mute') {
+        my $v = lc(defined $value ? $value : 'toggle');
+        my $target_mute;
+        if ($v eq 'toggle') {
+            my $cur = defined($receiver_mute_state{$state_key})
+                ? $receiver_mute_state{$state_key}
+                : ($client ? _getClientMute($client) : 0);
+            $target_mute = $cur ? 0 : 1;
+        } elsif ($v eq '1' || $v eq 'on' || $v eq 'true') {
+            $target_mute = 1;
+        } elsif ($v eq '0' || $v eq 'off' || $v eq 'false') {
+            $target_mute = 0;
+        } else {
+            return { ok => 0, error => "Invalid mute value '$v'" };
+        }
+        $raw_cmd = ($zone eq 'Z2')
+            ? ($target_mute ? 'Z2MUON' : 'Z2MUOFF')
+            : ($target_mute ? 'MUON'   : 'MUOFF');
+        $label = 'Control Mute';
+        $receiver_mute_state{$state_key} = $target_mute;
+        $last_lms_mute_tx{$state_key}    = { mute => $target_mute, time => _hiresTime() };
+        if ($client && _getReceiverPref($rec, 'sync_volume')) {
+            _applyLmsMuteSync($client, $target_mute, _hiresTime() + 1.5, "[CONTROL MENU] Syncing LMS mute ($target_mute) for");
+        }
+    } elsif ($action eq 'source') {
+        my $src = _cleanCmdParam($value);
+        $src = uc($src);
+        $src =~ s/[\r\n\x00-\x1f]//g;
+        return { ok => 0, error => 'Empty source command' } unless $src ne '';
+        if ($zone eq 'Z2') {
+            $src = "Z2$src" unless $src =~ /^Z2/;
+        } else {
+            $src = "SI$src" unless $src =~ /^SI/;
+        }
+        $raw_cmd = $src;
+        $label   = 'Control Source';
+        (my $disp = $src) =~ s/^(?:SI|Z2)//;
+        $receiver_source_state{$state_key} = $disp;
+    } elsif ($action eq 'soundmode') {
+        return { ok => 0, error => 'Sound modes are only supported on Main Zone' } unless $zone eq 'MV';
+        my $sm = _formatSoundModeCmd($value);
+        $sm =~ s/[\r\n\x00-\x1f]//g;
+        return { ok => 0, error => 'Empty sound mode' } unless $sm ne '';
+        $raw_cmd = $sm;
+        $label   = 'Control Sound Mode';
+        (my $disp = uc($sm)) =~ s/^MS//;
+        $receiver_surround_state{$state_key} = $disp;
+    } elsif ($action eq 'roompreset') {
+        return { ok => 0, error => 'Room presets are only supported on Main Zone' } unless $zone eq 'MV';
+        my $rp = _formatRoomPresetCmd($value);
+        $rp =~ s/[\r\n\x00-\x1f]//g;
+        return { ok => 0, error => 'Invalid room preset command' } unless $rp =~ /^(?:SPPR\s+\d+|PS[A-Z0-9 .:+_-]+)$/i;
+        $raw_cmd = $rp;
+        $label   = 'Control Room Preset';
+    } elsif ($action eq 'quickselect') {
+        my $qs = _formatQuickSelectCmd($value, $zone);
+        return { ok => 0, error => 'Invalid Quick/Smart Select command' } unless $qs =~ /^(?:MS|Z2)(?:SMART|QUICK)[1-5]$/;
+        $raw_cmd = $qs;
+        $label   = 'Control Smart/Quick Select';
+    } elsif ($action eq 'sleep') {
+        my $v = lc(defined $value ? $value : 'off');
+        $v =~ s/^\s+|\s+$//g;
+        if ($v eq 'off' || $v eq '0') {
+            $raw_cmd = ($zone eq 'Z2') ? 'Z2SLPOFF' : 'SLPOFF';
+        } elsif ($v =~ /^\d+$/) {
+            my $mins = int($v);
+            $mins = 1   if $mins < 1;
+            $mins = 120 if $mins > 120;
+            $raw_cmd = ($zone eq 'Z2' ? 'Z2SLP' : 'SLP') . sprintf('%03d', $mins);
+        } else {
+            return { ok => 0, error => "Invalid sleep timer value '$v'" };
+        }
+        $label = 'Control Sleep Timer';
+    } elsif ($action eq 'dimmer') {
+        return { ok => 0, error => 'Dimmer is only supported on Main Zone' } unless $zone eq 'MV';
+        my $v = uc(defined $value ? $value : '');
+        $v =~ s/^\s+|\s+$//g;
+        return { ok => 0, error => "Invalid dimmer mode '$v'" } unless $v =~ /^(?:BRI|DIM|DAR|OFF)$/;
+        $raw_cmd = "DIM $v";
+        $label   = 'Control Dimmer';
+    } elsif ($action eq 'eco') {
+        my $v = uc(defined $value ? $value : '');
+        $v =~ s/^\s+|\s+$//g;
+        return { ok => 0, error => "Invalid eco mode '$v'" } unless $v =~ /^(?:ON|AUTO|OFF)$/;
+        $raw_cmd = "ECO$v";
+        $label   = 'Control Eco Mode';
+    } elsif ($action eq 'raw') {
+        return { ok => 0, error => 'Invalid raw command' } if defined($value) && $value =~ /[\r\n\x00-\x1f]/;
+        my $cmd = _cleanCmdParam($value);
+        return { ok => 0, error => 'Invalid raw command' } unless $cmd =~ /^[A-Za-z0-9\/ _:+.-]{2,40}$/;
+        $raw_cmd = $cmd;
+        $label   = 'Control Raw Command';
+    } else {
+        return { ok => 0, error => "Unknown control action '$action'" };
+    }
+
+    my $transport = _sendReceiverCommand($rec, $ip, $port, $raw_cmd, $label);
+    return { ok => 0, error => 'Failed to dispatch command' } unless $transport;
+
+    if (!_isTelnetConnected($rec)) {
+        eval {
+            require Slim::Utils::Timers;
+            Slim::Utils::Timers::setTimer(undef, _hiresTime() + 0.6, sub {
+                refreshZoneStatus($rec, $zone);
+            });
+        };
+    }
+
+    return {
+        ok        => 1,
+        receiver  => $rec,
+        zone      => $zone,
+        action    => $action,
+        command   => $raw_cmd,
+        transport => $transport,
+        snapshot  => getControlSnapshot($rec, $zone),
+    };
 }
 
 1;
