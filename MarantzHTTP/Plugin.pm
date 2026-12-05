@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.5.0';
+our $VERSION = '2.5.1';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -461,8 +461,9 @@ sub initPlugin {
     eval {
         require Slim::Web::Pages;
         for my $prefix ('plugins/MarantzHTTP', 'settings/plugins/MarantzHTTP') {
-            Slim::Web::Pages->addPageFunction("$prefix/playlists.json", \&Plugins::MarantzHTTP::Settings::getPlaylistsAjax);
-            Slim::Web::Pages->addPageFunction("$prefix/detect.json",    \&Plugins::MarantzHTTP::Settings::detectReceiverAjax);
+            Slim::Web::Pages->addPageFunction("$prefix/playlists.json",   \&Plugins::MarantzHTTP::Settings::getPlaylistsAjax);
+            Slim::Web::Pages->addPageFunction("$prefix/detect.json",      \&Plugins::MarantzHTTP::Settings::detectReceiverAjax);
+            Slim::Web::Pages->addPageFunction("$prefix/customnames.json", \&Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax);
         }
     };
 
@@ -837,7 +838,9 @@ sub playTriggerCallback {
                            $request->isCommand([['playlist'], ['play']]) ||
                            $request->isCommand([['playlist'], ['resume']]) ||
                            $request->isCommand([['playlist'], ['open']]) ||
-                           $request->isCommand([['playlist'], ['load']]));
+                           $request->isCommand([['playlist'], ['load']]) ||
+                           $request->isCommand([['playlist'], ['loadtracks']]) ||
+                           $request->isCommand([['playlist'], ['loadalbum']]));
         unless ($is_play_cmd) {
             _debugLog("[EVENT IN] playTriggerCallback ignored for '$client_name': player is stopped ('$req_str')");
             return;
@@ -2013,6 +2016,12 @@ sub _disconnectTelnet {
         eval { Slim::Utils::Timers::killTimers(undef, $ct); };
     }
 
+    if (my $probe = delete $st->{ssfun_probe}) {
+        if (my $pt = delete $probe->{timer}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $pt); };
+        }
+        eval { $probe->{cb}->($probe->{lines} || []) if ref($probe->{cb}) eq 'CODE'; };
+    }
     if (my $sock = delete $st->{sock}) {
         eval {
             require Slim::Networking::Select;
@@ -2183,6 +2192,13 @@ sub _onTelnetReadable {
     $st->{last_rx_time}   = time();
     $st->{keepalive_sent} = 0;
     $st->{buffer} .= $chunk;
+
+    # Strip Telnet IAC negotiation bytes (255/0xFF) if sent by AVR/bridge
+    if ($st->{buffer} =~ /\xFF/) {
+        $st->{buffer} =~ s/\xFF\xFA.*?\xFF\xF0//gs;
+        $st->{buffer} =~ s/\xFF[\xFB-\xFE].//gs;
+        $st->{buffer} =~ s/\xFF[^\xFA]//gs;
+    }
 
     while ($st->{buffer} =~ s/^([^\r\n]*)[\r\n]+//) {
         my $line = $1;
@@ -2425,9 +2441,160 @@ sub parseTelnetLine {
     return undef;
 }
 
+sub _finishTelnetSsfunProbe {
+    my $rec = shift || 1;
+    my $st = $telnet_state{$rec};
+    return unless $st;
+    my $probe = delete $st->{ssfun_probe};
+    return unless $probe;
+    if (my $pt = delete $probe->{timer}) {
+        require Slim::Utils::Timers;
+        eval { Slim::Utils::Timers::killTimers(undef, $pt); };
+    }
+    eval { $probe->{cb}->($probe->{lines} || []) if ref($probe->{cb}) eq 'CODE'; };
+}
+
+sub queryTelnetSourceNamesAsync {
+    my ($rec, $ip, $port, $cb) = @_;
+    $rec  = ($rec && $rec == 2) ? 2 : 1;
+    $port = int($port || 23) || 23;
+    return $cb->([]) unless $ip && ref($cb) eq 'CODE';
+
+    my $st = $telnet_state{$rec};
+    if ($st && $st->{connected} && $st->{sock} && ($st->{ip} || '') eq $ip && int($st->{port} || 23) == $port) {
+        if ($st->{ssfun_probe}) {
+            _finishTelnetSsfunProbe($rec);
+        }
+        my $timer_cb = sub { _finishTelnetSsfunProbe($rec); };
+        $st->{ssfun_probe} = {
+            lines => [],
+            cb    => $cb,
+            timer => $timer_cb,
+        };
+        require Slim::Utils::Timers;
+        Slim::Utils::Timers::setTimer(undef, _hiresTime() + 1.2, $timer_cb);
+        unless (_sendTelnetRaw($rec, 'SSFUN ?')) {
+            _finishTelnetSsfunProbe($rec);
+        }
+        return;
+    }
+
+    my $sock;
+    eval {
+        require IO::Socket::INET;
+        require Fcntl;
+        $sock = IO::Socket::INET->new(
+            PeerAddr => $ip,
+            PeerPort => $port,
+            Proto    => 'tcp',
+            Blocking => 0,
+        );
+        if ($sock) {
+            my $flags = fcntl($sock, Fcntl::F_GETFL(), 0);
+            fcntl($sock, Fcntl::F_SETFL(), $flags | Fcntl::O_NONBLOCK()) if defined $flags;
+        }
+    };
+    unless ($sock) {
+        return $cb->([]);
+    }
+
+    my $done     = 0;
+    my $buf      = '';
+    my @lines    = ();
+    my $timer_cb;
+    my $finish = sub {
+        return if $done;
+        $done = 1;
+        if ($timer_cb) {
+            require Slim::Utils::Timers;
+            eval { Slim::Utils::Timers::killTimers(undef, $timer_cb); };
+        }
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::removeRead($sock);
+            Slim::Networking::Select::removeWrite($sock);
+            Slim::Networking::Select::removeError($sock);
+        };
+        eval { close($sock); };
+        eval { $cb->(\@lines); };
+    };
+
+    $timer_cb = sub { $finish->(); };
+    require Slim::Utils::Timers;
+    Slim::Utils::Timers::setTimer(undef, _hiresTime() + 1.5, $timer_cb);
+
+    eval {
+        require Slim::Networking::Select;
+        Slim::Networking::Select::addWrite($sock, sub {
+            return if $done;
+            eval { Slim::Networking::Select::removeWrite($sock); };
+            my $sock_err = 0;
+            eval {
+                require Socket;
+                my $packed = getsockopt($sock, Socket::SOL_SOCKET(), Socket::SO_ERROR());
+                $sock_err = unpack('i', $packed) if defined $packed;
+            };
+            if ($sock_err) {
+                $finish->();
+                return;
+            }
+            local $SIG{PIPE} = 'IGNORE';
+            my $w = eval { syswrite($sock, "SSFUN ?\r") };
+            unless (defined $w && $w > 0) {
+                $finish->();
+                return;
+            }
+            Slim::Networking::Select::addRead($sock, sub {
+                return if $done;
+                require Errno;
+                my $chunk = '';
+                my $n = sysread($sock, $chunk, 4096);
+                if (!defined $n) {
+                    return if $!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR};
+                    $finish->();
+                    return;
+                }
+                if ($n == 0) {
+                    $finish->();
+                    return;
+                }
+                $buf .= $chunk;
+                if ($buf =~ /\xFF/) {
+                    $buf =~ s/\xFF\xFA.*?\xFF\xF0//gs;
+                    $buf =~ s/\xFF[\xFB-\xFE].//gs;
+                    $buf =~ s/\xFF[^\xFA]//gs;
+                }
+                while ($buf =~ s/^([^\r\n]*)[\r\n]+//) {
+                    my $ln = $1;
+                    $ln =~ s/^\s+|\s+$//g;
+                    next if $ln eq '';
+                    if ($ln =~ /^SSFUNEND\b/i) {
+                        $finish->();
+                        return;
+                    }
+                    push @lines, $ln if $ln =~ /^SSFUN/i;
+                }
+                $finish->() if length($buf) > 16384;
+            });
+        });
+        Slim::Networking::Select::addError($sock, sub { $finish->(); });
+    };
+    if ($@) {
+        $finish->();
+    }
+}
+
 sub _handleTelnetLine {
     my ($rec, $line) = @_;
     _debugLog("[TELNET RX] Receiver $rec: '$line'");
+    if ($telnet_state{$rec} && $telnet_state{$rec}->{ssfun_probe} && $line =~ /^SSFUN/i) {
+        if ($line =~ /^SSFUNEND\b/i) {
+            _finishTelnetSsfunProbe($rec);
+        } else {
+            push @{ $telnet_state{$rec}->{ssfun_probe}->{lines} }, $line;
+        }
+        return;
+    }
 
     if ($line =~ /^PSDIRAC\s+(?:1|2|3)\b/i) {
         $receiver_roomeq_detected{$rec}{dirac} = 1;
@@ -2455,19 +2622,33 @@ sub _handleTelnetLine {
 # --------------------------------------------------------------------------
 # XML Tag Value Extractor Helper
 # --------------------------------------------------------------------------
+sub _decodeXmlEntities {
+    my $str = shift;
+    return $str unless defined $str && index($str, '&') >= 0;
+    $str =~ s/&amp;/&/g;
+    $str =~ s/&lt;/</g;
+    $str =~ s/&gt;/>/g;
+    $str =~ s/&quot;/"/g;
+    $str =~ s/&apos;/'/g;
+    $str =~ s/&#(\d+);/chr($1)/ge;
+    $str =~ s/&#x([0-9A-Fa-f]+);/chr(hex($1))/ge;
+    return $str;
+}
+
 sub _extractXmlTagValue {
     my ($xml, $tag) = @_;
     return undef unless defined $xml && defined $tag;
 
-    if ($xml =~ /<$tag\b[^>]*>(.*?)<\/$tag>/si) {
+    if ($xml =~ /<$tag\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>(.*?)<\/$tag>/si) {
         my $inner = $1;
-        if ($inner =~ /<value\b[^>]*>([^<]*)<\/value>/si) {
-            my $v = $1;
+        if ($inner =~ /<value\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>([^<]*)<\/value>/si) {
+            my $v = _decodeXmlEntities($1);
             $v =~ s/^\s+|\s+$//g;
             return $v;
         }
         my $clean = $inner;
         $clean =~ s/<[^>]+>//g;
+        $clean = _decodeXmlEntities($clean);
         $clean =~ s/^\s+|\s+$//g;
         return $clean if $clean ne '';
     }
@@ -2815,8 +2996,9 @@ sub _applyMarantzZoneState {
     # 2. Volume Sync: Marantz -> Lyrion
     if (_getReceiverPref($rec, 'sync_volume') && defined $state->{volume} && !$effective_mute) {
         my $vol = int($state->{volume});
-        $vol = 0  if $vol < 0;
-        $vol = 98 if $vol > 98;
+        my $max_vol = _getZoneMaxVolume($rec, $zone);
+        $vol = 0        if $vol < 0;
+        $vol = $max_vol if $vol > $max_vol;
 
         my $tx = $last_lms_vol_tx{$state_key};
         if ($origin eq 'telnet' && $tx && ($now_hires - ($tx->{time} || 0)) < 0.8 && $vol != $tx->{vol}) {
@@ -2836,84 +3018,70 @@ sub _applyMarantzZoneState {
     _evaluateFailSafeState($rec, $zone, $client, $origin, 0, $power_turned_on, $source_switched_to_lyrion);
 }
 
-sub _isSourceMatch {
-    my ($configured, $reported) = @_;
-    return 1 unless defined $configured && defined $reported;
+my %SOURCE_ALIASES = (
+    'CBLSAT'        => 'SATCBL',
+    'SATCBL'        => 'SATCBL',
+    'MPLAY'         => 'MPLAY',
+    'MEDIAPLAYER'   => 'MPLAY',
+    'NET'           => 'HEOS',
+    'HEOS'          => 'HEOS',
+    'NETWORK'       => 'HEOS',
+    'NETUSB'        => 'HEOS',
+    'MEDIASERVER'   => 'HEOS',
+    'SERVER'        => 'HEOS',
+    'ONLINEMUSIC'   => 'HEOS',
+    'IRADIO'        => 'HEOS',
+    'INTERNETRADIO' => 'HEOS',
+    'SPOTIFY'       => 'HEOS',
+    'BLUETOOTH'     => 'BT',
+    'BT'            => 'BT',
+    'BLURAY'        => 'BD',
+    'BD'            => 'BD',
+    'TVAUDIO'       => 'TV',
+    'TV'            => 'TV',
+    'AUX1'          => 'AUX1',
+    'AUX2'          => 'AUX2',
+    'GAME1'         => 'GAME',
+    'GAME'          => 'GAME',
+    'PHONO'         => 'PHONO',
+    'TUNER'         => 'TUNER',
+    'USBIPOD'       => 'USB',
+    'USB'           => 'USB',
+);
 
-    my ($c, $r) = (uc($configured), uc($reported));
-    for ($c, $r) {
-        s/^(?:SI|Z2)//;
-        s/[^A-Z0-9]//g;
-    }
-
-    return 1 if $c eq '' || $r eq '';
-
-    my %aliases = (
-        'CBLSAT'        => 'SATCBL',
-        'SATCBL'        => 'SATCBL',
-        'MPLAY'         => 'MEDIAPLAYER',
-        'MEDIAPLAYER'   => 'MEDIAPLAYER',
-        'NET'           => 'HEOS',
-        'HEOS'          => 'HEOS',
-        'NETWORK'       => 'HEOS',
-        'NETUSB'        => 'HEOS',
-        'MEDIASERVER'   => 'HEOS',
-        'SERVER'        => 'HEOS',
-        'ONLINEMUSIC'   => 'HEOS',
-        'IRADIO'        => 'HEOS',
-        'INTERNETRADIO' => 'HEOS',
-        'SPOTIFY'       => 'HEOS',
-        'BLUETOOTH'     => 'BT',
-        'BT'            => 'BT',
-        'BLURAY'        => 'BD',
-        'BD'            => 'BD',
-        'TVAUDIO'       => 'TV',
-        'TV'            => 'TV',
-        'AUX1'          => 'AUX1',
-        'AUX2'          => 'AUX2',
-        'GAME1'         => 'GAME',
-        'GAME'          => 'GAME',
-        'PHONO'         => 'PHONO',
-        'TUNER'         => 'TUNER',
-        'USBIPOD'       => 'USB',
-        'USB'           => 'USB',
-    );
-
-    $c = $aliases{$c} if exists $aliases{$c};
-    $r = $aliases{$r} if exists $aliases{$r};
-
-    return 1 if $c eq $r;
-    return 1 if length($c) >= 4 && length($r) >= 4 && (index($r, $c) == 0 || index($c, $r) == 0);
-    return 0;
-}
-
-
-# --------------------------------------------------------------------------
-# Custom Input Names & Lyrion Receiver Control Menu API (v2.5.0)
-# --------------------------------------------------------------------------
 sub _normalizeSourceKey {
     my $src = uc(defined $_[0] ? $_[0] : '');
     $src =~ s/^\s+|\s+$//g;
     $src =~ s/^(?:SI|Z2)//;
     $src =~ s/[^A-Z0-9]//g;
-    my %aliases = (
-        'CBLSAT'      => 'SATCBL',
-        'SATCBL'      => 'SATCBL',
-        'MEDIAPLAYER' => 'MPLAY',
-        'MPLAY'       => 'MPLAY',
-        'BLURAY'      => 'BD',
-        'BD'          => 'BD',
-        'TVAUDIO'     => 'TV',
-        'TV'          => 'TV',
-        'BLUETOOTH'   => 'BT',
-        'BT'          => 'BT',
-        'USBIPOD'     => 'USB',
-        'USB'         => 'USB',
-        'GAME1'       => 'GAME',
-        'GAME'        => 'GAME',
-    );
-    return $aliases{$src} || $src;
+    return $SOURCE_ALIASES{$src} || $src;
 }
+
+sub _isSourceMatch {
+    my ($configured, $reported) = @_;
+    return 1 unless defined $configured && defined $reported;
+
+    my $c = _normalizeSourceKey($configured);
+    my $r = _normalizeSourceKey($reported);
+
+    return 1 if $c eq '' || $r eq '';
+    return 1 if $c eq $r;
+
+    if (length($c) >= 4 && length($r) >= 4) {
+        if (index($r, $c) == 0) {
+            my $tail = substr($r, length($c));
+            return 1 unless $tail =~ /^\d/;
+        } elsif (index($c, $r) == 0) {
+            my $tail = substr($c, length($r));
+            return 1 unless $tail =~ /^\d/;
+        }
+    }
+    return 0;
+}
+
+# --------------------------------------------------------------------------
+# Custom Input Names & Lyrion Receiver Control Menu API (v2.5.1)
+# --------------------------------------------------------------------------
 
 sub parseCustomInputNames {
     my $raw = shift;
@@ -2939,6 +3107,283 @@ sub getCustomInputLabel {
     my $norm = _normalizeSourceKey($cmd);
     return $map->{$norm} if $norm ne '' && exists $map->{$norm};
     return $fallback;
+}
+
+my %CANONICAL_CUSTOM_KEYS = (
+    'SATCBL'        => 'CBL/SAT',
+    'CBLSAT'        => 'CBL/SAT',
+    'MPLAY'         => 'MPLAY',
+    'MEDIAPLAYER'   => 'MPLAY',
+    'BD'            => 'BD',
+    'BLURAY'        => 'BD',
+    'DVD'           => 'DVD',
+    'TV'            => 'TV',
+    'TVAUDIO'       => 'TV',
+    'AUX1'          => 'AUX1',
+    'AUX2'          => 'AUX2',
+    'AUX3'          => 'AUX3',
+    'AUX4'          => 'AUX4',
+    'CD'            => 'CD',
+    'PHONO'         => 'PHONO',
+    'TUNER'         => 'TUNER',
+    'HDRADIO'       => 'HDRADIO',
+    'GAME'          => 'GAME',
+    'GAME1'         => 'GAME',
+    'GAME2'         => 'GAME2',
+    'BT'            => 'BT',
+    'BLUETOOTH'     => 'BT',
+    'USBIPOD'       => 'USB',
+    'USB'           => 'USB',
+    'IPODUSB'       => 'USB',
+    'HEOS'          => 'HEOS',
+    'NET'           => 'NET',
+    'NETWORK'       => 'NET',
+    'SERVER'        => 'SERVER',
+    'MEDIASERVER'   => 'SERVER',
+    'IRADIO'        => 'IRADIO',
+    'INTERNETRADIO' => 'IRADIO',
+    '8K'            => '8K',
+    '8KHDMI'        => '8K',
+);
+
+my %DEFAULT_SOURCE_LABELS = (
+    'SATCBL'  => [ 'CBLSAT', 'SATCBL', 'CBL' ],
+    'MPLAY'   => [ 'MPLAY', 'MEDIAPLAYER' ],
+    'BD'      => [ 'BD', 'BLURAY', 'BLURAYDISC' ],
+    'DVD'     => [ 'DVD' ],
+    'TV'      => [ 'TV', 'TVAUDIO' ],
+    'AUX1'    => [ 'AUX1', 'FRONT1' ],
+    'AUX2'    => [ 'AUX2', 'FRONT2' ],
+    'AUX3'    => [ 'AUX3' ],
+    'AUX4'    => [ 'AUX4' ],
+    'CD'      => [ 'CD' ],
+    'PHONO'   => [ 'PHONO' ],
+    'TUNER'   => [ 'TUNER' ],
+    'HDRADIO' => [ 'HDRADIO' ],
+    'GAME'    => [ 'GAME', 'GAME1' ],
+    'GAME2'   => [ 'GAME2' ],
+    'BT'      => [ 'BT', 'BLUETOOTH' ],
+    'USB'     => [ 'USB', 'USBIPOD', 'IPODUSB' ],
+    'HEOS'    => [ 'HEOS', 'HEOSMUSIC', 'NET', 'NETWORK', 'NETUSB', 'INTERNETRADIO', 'IRADIO', 'MEDIASERVER', 'SERVER', 'ONLINEMUSIC' ],
+    '8K'      => [ '8K', '8KHDMI' ],
+);
+
+sub canonicalCustomSourceKey {
+    my $raw = uc(defined $_[0] ? $_[0] : '');
+    $raw =~ s/^\s+|\s+$//g;
+    $raw =~ s/^(?:SI|Z2)// if $raw =~ /^(?:SI|Z2)(?:SAT|CBL|MPLAY|BD|DVD|TV|AUX|CD|PHONO|TUNER|GAME|BT|USB|HEOS|NET|SERVER|8K|IRADIO)/;
+    (my $compact = $raw) =~ s/[^A-Z0-9]//g;
+    return $CANONICAL_CUSTOM_KEYS{$compact} if $compact ne '' && exists $CANONICAL_CUSTOM_KEYS{$compact};
+    $raw =~ s/\s+/ /g;
+    return $raw;
+}
+
+sub _sanitizeFetchedLabel {
+    my $label = shift;
+    return '' unless defined $label;
+    $label = _decodeXmlEntities($label);
+    $label =~ s/[\r\n\t]+/ /g;
+    $label =~ s/[;]+/,/g;
+    $label =~ s/[=]+/:/g;
+    $label =~ s/\s+/ /g;
+    $label =~ s/^\s+|\s+$//g;
+    return $label;
+}
+
+sub _isDefaultSourceLabel {
+    my ($raw_code, $label) = @_;
+    my $clean = defined($label) ? $label : '';
+    $clean =~ s/^\s+|\s+$//g;
+    return 1 if $clean eq '' || $clean =~ /^-+$/;
+    (my $lbl_cmp = uc($clean)) =~ s/[^A-Z0-9]//g;
+    return 1 if $lbl_cmp eq '';
+    (my $raw_cmp = uc(defined $raw_code ? $raw_code : '')) =~ s/[^A-Z0-9]//g;
+    return 1 if $raw_cmp ne '' && $lbl_cmp eq $raw_cmp;
+    my $norm = _normalizeSourceKey($raw_code);
+    my $defaults = $DEFAULT_SOURCE_LABELS{$norm};
+    if ($defaults) {
+        for my $d (@$defaults) {
+            return 1 if $lbl_cmp eq $d;
+        }
+    }
+    return 0;
+}
+
+sub parseAppCommandRenameXml {
+    my $xml = shift;
+    return [] unless defined $xml && $xml ne '';
+
+    my %deleted;
+    my @entries;
+    my %seen;
+
+    # Detect deleted/disabled sources from GetDeletedSource blocks
+    while ($xml =~ /<(function|listvalue|item)\b[^>]*>(.*?)<\/\1>/gsi) {
+        my $blk = $2;
+        next if $blk =~ /<listvalue\b/i; # handled by inner iteration if nested
+        my $name = _extractXmlTagValue($blk, 'name');
+        next unless defined $name && $name ne '';
+        my $use = _extractXmlTagValue($blk, 'use');
+        my $del = _extractXmlTagValue($blk, 'delete');
+        if ((defined $use && $use eq '0') || (defined $del && $del eq '1')) {
+            $deleted{ _normalizeSourceKey($name) } = 1;
+        }
+    }
+    # Also scan nested <listvalue> specifically in case <function> wrapped multiple <listvalue> nodes
+    while ($xml =~ /<listvalue\b[^>]*>(.*?)<\/listvalue>/gsi) {
+        my $blk = $1;
+        my $name = _extractXmlTagValue($blk, 'name');
+        next unless defined $name && $name ne '';
+        my $use = _extractXmlTagValue($blk, 'use');
+        my $del = _extractXmlTagValue($blk, 'delete');
+        if ((defined $use && $use eq '0') || (defined $del && $del eq '1')) {
+            $deleted{ _normalizeSourceKey($name) } = 1;
+        }
+    }
+
+    # Extract rename mappings (<name>...</name> + <rename>...</rename>)
+    for my $tag (qw(listvalue function item)) {
+        while ($xml =~ /<$tag\b[^>]*>(.*?)<\/$tag>/gsi) {
+            my $blk = $1;
+            next if $tag eq 'function' && $blk =~ /<listvalue\b/i;
+            my $raw_name = _extractXmlTagValue($blk, 'name');
+            my $rename   = _extractXmlTagValue($blk, 'rename');
+            next unless defined $raw_name && $raw_name ne '' && defined $rename;
+            my $key   = canonicalCustomSourceKey($raw_name);
+            my $norm  = _normalizeSourceKey($key);
+            next if $norm eq '' || $seen{$norm}++;
+            my $clean = _sanitizeFetchedLabel($rename);
+            my $is_del = $deleted{$norm} ? 1 : 0;
+            push @entries, {
+                raw     => $raw_name,
+                key     => $key,
+                norm    => $norm,
+                name    => $clean,
+                deleted => $is_del,
+                renamed => (!$is_del && !_isDefaultSourceLabel($raw_name, $clean)) ? 1 : 0,
+            };
+        }
+    }
+    return \@entries;
+}
+
+sub parseMainZoneRenameXml {
+    my $xml = shift;
+    return [] unless defined $xml && $xml ne '';
+    return [] unless $xml =~ /<InputFuncList\b[^>]*>(.*?)<\/InputFuncList>/si;
+    my $func_blk = $1;
+    return [] unless $xml =~ /<RenameSource\b[^>]*>(.*?)<\/RenameSource>/si;
+    my $ren_blk = $1;
+    my $del_blk = ($xml =~ /<SourceDelete\b[^>]*>(.*?)<\/SourceDelete>/si) ? $1 : '';
+
+    my @funcs = ($func_blk =~ /<value\b[^>]*>(.*?)<\/value>/gsi);
+    my @rens  = ($ren_blk  =~ /<value\b[^>]*>(.*?)<\/value>/gsi);
+    my @dels  = $del_blk ? ($del_blk =~ /<value\b[^>]*>(.*?)<\/value>/gsi) : ();
+    return [] unless @funcs && @rens;
+
+    my @entries;
+    my %seen;
+    my $max_idx = ($#funcs < $#rens) ? $#funcs : $#rens;
+    for my $i (0 .. $max_idx) {
+        my $raw_name = _decodeXmlEntities($funcs[$i]);
+        $raw_name =~ s/^\s+|\s+$//g;
+        next if $raw_name eq '';
+        my $key  = canonicalCustomSourceKey($raw_name);
+        my $norm = _normalizeSourceKey($key);
+        next if $norm eq '' || $seen{$norm}++;
+        my $clean  = _sanitizeFetchedLabel($rens[$i]);
+        my $del_v  = defined($dels[$i]) ? uc($dels[$i]) : '';
+        my $is_del = ($del_v =~ /DEL/) ? 1 : 0;
+        push @entries, {
+            raw     => $raw_name,
+            key     => $key,
+            norm    => $norm,
+            name    => $clean,
+            deleted => $is_del,
+            renamed => (!$is_del && !_isDefaultSourceLabel($raw_name, $clean)) ? 1 : 0,
+        };
+    }
+    return \@entries;
+}
+
+sub parseTelnetSsfunLines {
+    my $lines = shift;
+    return [] unless ref($lines) eq 'ARRAY';
+    my @entries;
+    my %seen;
+    my $known_codes = qr/(?:SAT\/CBL|CBL\/SAT|USB\/IPOD|MEDIA\s+PLAYER|HDRADIO|MPLAY|SERVER|PHONO|TUNER|AUX1|AUX2|AUX3|AUX4|GAME2|GAME1|GAME|HEOS|IRADIO|NET|DVD|CD|BD|TV|BT|8K)/i;
+    for my $line (@$lines) {
+        next unless defined $line;
+        $line =~ s/^\s+|\s+$//g;
+        next if $line eq '' || $line =~ /^SSFUNEND\b/i;
+        next unless $line =~ /^SSFUN(.+)$/i;
+        my $rest = $1;
+        my ($raw_code, $label);
+        if ($rest =~ /^($known_codes)\s*(.*)$/i) {
+            $raw_code = $1;
+            $label    = $2;
+        } elsif ($rest =~ /^([A-Z0-9\/_-]+)\s+(.+)$/i) {
+            $raw_code = $1;
+            $label    = $2;
+        } else {
+            next;
+        }
+        my $key   = canonicalCustomSourceKey($raw_code);
+        my $norm  = _normalizeSourceKey($key);
+        next if $norm eq '' || $seen{$norm}++;
+        my $clean = _sanitizeFetchedLabel($label);
+        push @entries, {
+            raw     => $raw_code,
+            key     => $key,
+            norm    => $norm,
+            name    => $clean,
+            deleted => 0,
+            renamed => (!_isDefaultSourceLabel($raw_code, $clean)) ? 1 : 0,
+        };
+    }
+    return \@entries;
+}
+
+sub mergeCustomInputNames {
+    my ($existing_raw, $avr_entries) = @_;
+    $avr_entries = [] unless ref($avr_entries) eq 'ARRAY';
+    my %avr_by_norm;
+    my @avr_order;
+    for my $e (@$avr_entries) {
+        next unless ref($e) eq 'HASH' && $e->{renamed} && !$e->{deleted};
+        my $norm = $e->{norm} || _normalizeSourceKey($e->{key});
+        next unless $norm && defined $e->{name} && $e->{name} ne '';
+        if (!exists $avr_by_norm{$norm}) {
+            push @avr_order, $norm;
+        }
+        $avr_by_norm{$norm} = { key => $e->{key}, name => $e->{name} };
+    }
+
+    my @out;
+    my %written_norm;
+    if (defined $existing_raw && $existing_raw ne '') {
+        for my $pair (split /[;\r\n,]+/, $existing_raw) {
+            $pair =~ s/^\s+|\s+$//g;
+            next unless $pair =~ /^([^=]+?)\s*=\s*(.+)$/;
+            my ($k, $v) = ($1, $2);
+            $k =~ s/^\s+|\s+$//g;
+            $v =~ s/^\s+|\s+$//g;
+            next unless $v ne '';
+            my $norm = _normalizeSourceKey($k);
+            next unless $norm ne '';
+            next if $written_norm{$norm}++;
+            if (exists $avr_by_norm{$norm}) {
+                push @out, "$avr_by_norm{$norm}{key}=$avr_by_norm{$norm}{name}";
+            } else {
+                push @out, "$k=$v";
+            }
+        }
+    }
+    for my $norm (@avr_order) {
+        next if $written_norm{$norm}++;
+        push @out, "$avr_by_norm{$norm}{key}=$avr_by_norm{$norm}{name}";
+    }
+    return join('; ', @out);
 }
 
 sub _formatZoneVolumeDb {
@@ -3071,7 +3516,9 @@ sub dispatchControlCommand {
         if ($v eq 'on' || $v eq '1') {
             $raw_cmd = ($zone eq 'Z2') ? 'Z2ON' : 'ZMON';
             $label   = 'Control Power On';
-            $receiver_power_state{$state_key} = 'ON';
+            $receiver_power_state{$state_key}       = 'ON';
+            $last_poweron_time{$state_key}          = time();
+            $last_startup_dispatch_time{$state_key} = _hiresTime();
             _cancelIdlePowerOff($state_key);
         } elsif ($v eq 'standby_all' || $v eq 'all_off') {
             $raw_cmd = 'PWSTANDBY';
@@ -3110,7 +3557,10 @@ sub dispatchControlCommand {
         $label   = 'Control Volume';
         $receiver_volume_state{$state_key} = $target_vol;
         $last_lms_vol_tx{$state_key}       = { vol => $target_vol, time => _hiresTime() };
-        if ($client && _getReceiverPref($rec, 'sync_volume')) {
+        my $is_muted = defined($receiver_mute_state{$state_key})
+            ? $receiver_mute_state{$state_key}
+            : ($client ? _getClientMute($client) : 0);
+        if ($client && _getReceiverPref($rec, 'sync_volume') && !$is_muted) {
             _applyLmsVolumeSync($client, $target_vol, _hiresTime() + 1.5, "[CONTROL MENU] Syncing LMS volume to $target_vol for");
         }
     } elsif ($action eq 'mute') {

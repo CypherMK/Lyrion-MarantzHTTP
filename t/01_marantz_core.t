@@ -811,14 +811,14 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
 # 13. v2.4.0: Version Sync, Telnet Smart/Quick Ignore, Startup Delay & Quick Select
 # --------------------------------------------------------------------------
 {
-    is($Plugins::MarantzHTTP::Plugin::VERSION, '2.4.0', 'Plugin VERSION bumped to 2.4.0');
+    ok($Plugins::MarantzHTTP::Plugin::VERSION =~ /^\d+\.\d+\.\d+$/, 'Plugin VERSION uses valid semver (' . $Plugins::MarantzHTTP::Plugin::VERSION . ')');
 
     open my $ix_fh, '<', "$plugin_root/MarantzHTTP/install.xml" or die "Cannot open install.xml: $!";
     local $/;
     my $ix_content = <$ix_fh>;
     close $ix_fh;
     my ($install_ver) = ($ix_content =~ m{<version>([^<]+)</version>});
-    is($install_ver, '2.4.0', 'install.xml version matches 2.4.0');
+    is($install_ver, $Plugins::MarantzHTTP::Plugin::VERSION, 'install.xml version matches Plugin.pm VERSION (' . $Plugins::MarantzHTTP::Plugin::VERSION . ')');
 
     is(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MSSMART1'), undef, 'MSSMART1 ignored in MV surround parser');
     is(Plugins::MarantzHTTP::Plugin::parseTelnetLine('MSQUICK3'), undef, 'MSQUICK3 ignored in MV surround parser');
@@ -961,6 +961,137 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     for my $t (@TIMERS_SCHEDULED) { $t->{sub}->() if $t->{active}; }
     is(scalar(grep { $_ eq 'http://192.168.1.101:8080/goform/formiPhoneAppDirect.xml?MSSMART1' } @HTTP_REQUESTS), 1,
         'Receiver 2 Smart Select MSSMART1 dispatched to R2 IP');
+}
+
+
+# --------------------------------------------------------------------------
+# 14. v2.5.1 Bugfixes: loadtracks/loadalbum, source aliases, max_volume clamp, XML entities
+# --------------------------------------------------------------------------
+{
+    Plugins::MarantzHTTP::Plugin::shutdownPlugin();
+    %MOCK_PREFS = (
+        ip             => '192.168.1.100',
+        port           => '8080',
+        sync_volume    => 1,
+        telnet_enabled => 0,
+        mac_z1         => 'aa:bb:cc:dd:ee:91',
+        power_on_z1    => 1,
+        source_z1      => 'SIHEOS',
+        max_volume_z1  => 62,
+        custom_names   => 'NET=Lyrion Stream; MEDIAPLAYER=Kodi',
+    );
+    my $c91 = Mock::Client->new(id => 'aa:bb:cc:dd:ee:91', name => 'V251Test', vol => 30);
+    $c91->{playing} = 0;
+    @MOCK_CLIENTS = ($c91);
+
+    # loadtracks and loadalbum wake stopped player
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $c91, { power => 'STANDBY' }, 'http');
+    Plugins::MarantzHTTP::Plugin::_resetTestPowerDebounce('1:MV');
+    @HTTP_REQUESTS = ();
+    Plugins::MarantzHTTP::Plugin::playTriggerCallback(Mock::Request->new(
+        client => $c91, cmd => ['playlist', 'loadtracks'], str => 'playlist loadtracks album_id:12'
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?ZMON',
+        'playlist loadtracks wakes AVR from stopped state');
+
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $c91, { power => 'STANDBY' }, 'http');
+    Plugins::MarantzHTTP::Plugin::_resetTestPowerDebounce('1:MV');
+    @HTTP_REQUESTS = ();
+    Plugins::MarantzHTTP::Plugin::playTriggerCallback(Mock::Request->new(
+        client => $c91, cmd => ['playlist', 'loadalbum'], str => 'playlist loadalbum genre:*'
+    ));
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?ZMON',
+        'playlist loadalbum wakes AVR from stopped state');
+
+    # Source matching: GAME must NOT match GAME2; AUX1 must NOT match AUX10
+    is(Plugins::MarantzHTTP::Plugin::_isSourceMatch('SIGAME', 'GAME2'), 0, 'SIGAME does not false-match GAME2');
+    is(Plugins::MarantzHTTP::Plugin::_isSourceMatch('SIAUX1', 'AUX10'), 0, 'SIAUX1 does not false-match AUX10');
+    is(Plugins::MarantzHTTP::Plugin::_isSourceMatch('SIGAME', 'GAME1'), 1, 'SIGAME matches GAME1 alias');
+
+    # Custom input names share HEOS/MPLAY aliases
+    is(Plugins::MarantzHTTP::Plugin::getCustomInputLabel(1, 'SIHEOS', 'HEOS'), 'Lyrion Stream',
+        'custom_names NET=Lyrion Stream resolves for SIHEOS');
+    is(Plugins::MarantzHTTP::Plugin::getCustomInputLabel(1, 'SIMPLAY', 'MPLAY'), 'Kodi',
+        'custom_names MEDIAPLAYER=Kodi resolves for SIMPLAY');
+
+    # Hardware AVR volume above max_volume is clamped when synced to LMS
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $c91, { power => 'ON', volume => 78 }, 'http');
+    is($c91->volume(), 62, 'AVR volume 78 above max_volume_z1=62 is clamped to 62 on LMS');
+
+    # XML entity decoding & self-closing tag safety
+    my $xml = '<item><Mute/><ModelName><value>Marantz &amp; Co &quot;Cinema 50&quot;</value></ModelName><FriendlyName>AT&amp;T Living</FriendlyName></item>';
+    is(Plugins::MarantzHTTP::Plugin::_extractXmlTagValue($xml, 'Mute'), undef, 'Self-closing <Mute/> returns undef without swallowing');
+    is(Plugins::MarantzHTTP::Plugin::_extractXmlTagValue($xml, 'ModelName'), 'Marantz & Co "Cinema 50"', 'XML entities decoded inside <value>');
+    is(Plugins::MarantzHTTP::Plugin::_extractXmlTagValue($xml, 'FriendlyName'), 'AT&T Living', 'XML entities decoded in plain element');
+}
+
+# --------------------------------------------------------------------------
+# 15. Auto-fetch custom input names: XML / Telnet parsers & safe merge
+# --------------------------------------------------------------------------
+{
+    is(Plugins::MarantzHTTP::Plugin::canonicalCustomSourceKey('SAT/CBL'),      'CBL/SAT', 'canonical key SAT/CBL -> CBL/SAT');
+    is(Plugins::MarantzHTTP::Plugin::canonicalCustomSourceKey('MEDIA PLAYER'), 'MPLAY',   'canonical key MEDIA PLAYER -> MPLAY');
+    is(Plugins::MarantzHTTP::Plugin::canonicalCustomSourceKey('BLURAY'),       'BD',      'canonical key BLURAY -> BD');
+    is(Plugins::MarantzHTTP::Plugin::canonicalCustomSourceKey('USB/IPOD'),     'USB',     'canonical key USB/IPOD -> USB');
+
+    my $app_xml = q{<?xml version="1.0" encoding="utf-8"?>
+<rx>
+  <cmd id="1">
+    <function><name>SAT/CBL</name><rename>Ziggo &amp; Co</rename></function>
+    <function><name>BD</name><rename>Blu-ray</rename></function>
+    <function><name>GAME</name><rename>PS5</rename></function>
+    <function><name>AUX1</name><rename>Switch; Slot=1</rename></function>
+    <function><name>CD</name><rename>Platenspeler</rename></function>
+  </cmd>
+  <cmd id="2">
+    <function><name>CD</name><use>0</use></function>
+    <function><name>GAME</name><use>1</use></function>
+  </cmd>
+</rx>};
+    my $app_entries = Plugins::MarantzHTTP::Plugin::parseAppCommandRenameXml($app_xml);
+    is(scalar(@$app_entries), 5, 'parseAppCommandRenameXml extracts all 5 entries');
+    my %app_map = map { $_->{key} => $_ } @$app_entries;
+    is($app_map{'CBL/SAT'}{name},    'Ziggo & Co',      'AppCommand decodes XML entities');
+    is($app_map{'CBL/SAT'}{renamed}, 1,                 'AppCommand marks Ziggo & Co as renamed');
+    is($app_map{'BD'}{renamed},      0,                 'AppCommand skips unchanged Blu-ray default');
+    is($app_map{'AUX1'}{name},       'Switch, Slot:1', 'AppCommand sanitizes ; and = delimiters');
+    is($app_map{'CD'}{deleted},      1,                 'AppCommand marks GetDeletedSource use=0 as deleted');
+    is($app_map{'CD'}{renamed},      0,                 'Deleted CD source is excluded from renamed');
+
+    my $mz_xml = q{<item>
+      <InputFuncList><value>SAT/CBL</value><value>DVD</value><value>GAME</value></InputFuncList>
+      <RenameSource><value>Lyrion Box</value><value>DVD</value><value>Xbox</value></RenameSource>
+      <SourceDelete><value>USE</value><value>USE</value><value>DEL</value></SourceDelete>
+    </item>};
+    my $mz_entries = Plugins::MarantzHTTP::Plugin::parseMainZoneRenameXml($mz_xml);
+    is(scalar(@$mz_entries), 3, 'parseMainZoneRenameXml extracts 3 legacy inputs');
+    is($mz_entries->[0]{key},     'CBL/SAT',    'Legacy MainZone maps SAT/CBL to CBL/SAT');
+    is($mz_entries->[0]{name},    'Lyrion Box', 'Legacy MainZone keeps custom name');
+    is($mz_entries->[0]{renamed}, 1,            'Legacy MainZone marks Lyrion Box renamed');
+    is($mz_entries->[1]{renamed}, 0,            'Legacy MainZone skips default DVD');
+    is($mz_entries->[2]{deleted}, 1,            'Legacy MainZone respects SourceDelete DEL');
+
+    my $ssfun_entries = Plugins::MarantzHTTP::Plugin::parseTelnetSsfunLines([
+        'SSFUNSAT/CBL KPN TV',
+        'SSFUNBD  Blu-ray',
+        'SSFUNTV OLED TV',
+        'SSFUNMPLAY Apple TV',
+        'SSFUNEND',
+    ]);
+    is(scalar(@$ssfun_entries), 4, 'parseTelnetSsfunLines parses 4 entries and ignores SSFUNEND');
+    my %sf_map = map { $_->{key} => $_ } @$ssfun_entries;
+    is($sf_map{'CBL/SAT'}{name},  'KPN TV',   'SSFUN parses SAT/CBL');
+    is($sf_map{'BD'}{renamed},    0,          'SSFUN skips factory default Blu-ray');
+    is($sf_map{'TV'}{name},       'OLED TV',  'SSFUN parses TV');
+    is($sf_map{'MPLAY'}{name},    'Apple TV', 'SSFUN parses MPLAY');
+
+    my $merged = Plugins::MarantzHTTP::Plugin::mergeCustomInputNames(
+        'SAT/CBL=Oude Naam; MSSMART1=Filmavond',
+        $app_entries
+    );
+    is($merged, 'CBL/SAT=Ziggo & Co; MSSMART1=Filmavond; GAME=PS5; AUX1=Switch, Slot:1',
+        'mergeCustomInputNames updates matching alias without duplicate, keeps MSSMART1, appends new renamed inputs');
+
 }
 
 print "1..$test_num\n";

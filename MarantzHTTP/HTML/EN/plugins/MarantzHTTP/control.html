@@ -191,9 +191,9 @@
         <div>
             <h2 class="marantz-ctrl-title">[% "PLUGIN_MARANTZHTTP_CONTROL_MENU" | string %]</h2>
             <div class="marantz-ctrl-meta" id="ctrl_meta_line">
-                Receiver <span id="ctrl_meta_rec">[% active_rec %]</span> &middot;
-                <span id="ctrl_meta_zone">[% snapshot.zone_label %]</span> &middot;
-                <span id="ctrl_meta_ip">[% snapshot.ip || '-' %]:[% snapshot.port || '8080' %]</span>
+                Receiver <span id="ctrl_meta_rec">[% active_rec | html %]</span> &middot;
+                <span id="ctrl_meta_zone">[% snapshot.zone_label | html %]</span> &middot;
+                <span id="ctrl_meta_ip">[% (snapshot.ip || '-') | html %]:[% (snapshot.port || '8080') | html %]</span>
             </div>
         </div>
         <div class="marantz-ctrl-actions">
@@ -207,23 +207,23 @@
     <div class="marantz-ctrl-status">
         <div>
             <div class="marantz-stat-label">[% "PLUGIN_MARANTZHTTP_CONTROL_POWER" | string %]</div>
-            <div class="marantz-stat-value" id="stat_power">[% snapshot.power %]</div>
+            <div class="marantz-stat-value" id="stat_power">[% snapshot.power | html %]</div>
         </div>
         <div>
             <div class="marantz-stat-label">[% "PLUGIN_MARANTZHTTP_CONTROL_SOURCE" | string %]</div>
-            <div class="marantz-stat-value" id="stat_source">[% snapshot.source || '-' %]</div>
+            <div class="marantz-stat-value" id="stat_source">[% (snapshot.source || '-') | html %]</div>
         </div>
         <div>
             <div class="marantz-stat-label">[% "PLUGIN_MARANTZHTTP_CONTROL_SOUND_MODE" | string %]</div>
-            <div class="marantz-stat-value" id="stat_surround">[% snapshot.surround || '-' %]</div>
+            <div class="marantz-stat-value" id="stat_surround">[% (snapshot.surround || '-') | html %]</div>
         </div>
         <div>
             <div class="marantz-stat-label">[% "PLUGIN_MARANTZHTTP_CONTROL_CONNECTION" | string %]</div>
-            <div class="marantz-stat-value" id="stat_transport">[% snapshot.telnet_status %]</div>
+            <div class="marantz-stat-value" id="stat_transport">[% snapshot.telnet_status | html %]</div>
         </div>
         <div>
             <div class="marantz-stat-label">[% "PLUGIN_MARANTZHTTP_CONTROL_PLAYER" | string %]</div>
-            <div class="marantz-stat-value" id="stat_client">[% snapshot.client_name || '-' %]</div>
+            <div class="marantz-stat-value" id="stat_client">[% (snapshot.client_name || '-') | html %]</div>
         </div>
     </div>
 
@@ -239,10 +239,10 @@
         <div class="marantz-vol-row">
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(-2)">-2</button>
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(-1)">-1</button>
-            <input type="range" id="ctrl_vol_slider" class="marantz-vol-slider" min="0" max="[% snapshot.max_volume || 98 %]" value="[% snapshot.volume || 40 %]" oninput="previewMarantzVol(this.value)" onchange="sendMarantzCmd('volume', this.value)">
+            <input type="range" id="ctrl_vol_slider" class="marantz-vol-slider" min="0" max="[% (snapshot.max_volume || 98) | html %]" value="[% (snapshot.volume || 40) | html %]" oninput="previewMarantzVol(this.value)" onchange="sendMarantzCmd('volume', this.value)">
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(1)">+1</button>
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(2)">+2</button>
-            <span class="marantz-vol-readout" id="ctrl_vol_readout">[% snapshot.volume %] ([% snapshot.volume_db %])</span>
+            <span class="marantz-vol-readout" id="ctrl_vol_readout">[% snapshot.volume | html %] ([% snapshot.volume_db | html %])</span>
         </div>
     </div>
 
@@ -300,8 +300,8 @@
 
 <script type="text/javascript">
 (function() {
-    var activeRec = [% active_rec || 1 %];
-    var activeZone = '[% active_zone || "MV" %]';
+    var activeRec = [% active_rec == 2 ? 2 : 1 %];
+    var activeZone = '[% active_zone == "Z2" ? "Z2" : "MV" %]';
     var webroot = "[% webroot %]" || "/";
     if (webroot.charAt(webroot.length - 1) !== '/') webroot += '/';
 
@@ -322,7 +322,7 @@
         var nb = normSrc(b);
         if (!na || !nb) return false;
         if (na === nb) return true;
-        var map = { CBLSAT: 'SATCBL', MEDIAPLAYER: 'MPLAY', BLURAY: 'BD', TVAUDIO: 'TV', BLUETOOTH: 'BT', USBIPOD: 'USB', NET: 'HEOS', NETWORK: 'HEOS', INTERNETRADIO: 'HEOS' };
+        var map = { CBLSAT: 'SATCBL', MEDIAPLAYER: 'MPLAY', BLURAY: 'BD', TVAUDIO: 'TV', BLUETOOTH: 'BT', USBIPOD: 'USB', GAME1: 'GAME', NET: 'HEOS', NETWORK: 'HEOS', NETUSB: 'HEOS', MEDIASERVER: 'HEOS', SERVER: 'HEOS', ONLINEMUSIC: 'HEOS', IRADIO: 'HEOS', INTERNETRADIO: 'HEOS', SPOTIFY: 'HEOS' };
         na = map[na] || na;
         nb = map[nb] || nb;
         return na === nb;
@@ -494,11 +494,33 @@
         refreshMarantzControl();
     };
 
+    var followUpTimer = null;
+    var pollTickCount = 0;
+
+    function fetchSnapshotOnly() {
+        var url = webroot + 'plugins/MarantzHTTP/control.json?rec=' + activeRec + '&zone=' + activeZone;
+        fetch(url, { cache: 'no-store' })
+            .then(function(r) { return r.json(); })
+            .then(function(data) { renderPayload(data); })
+            .catch(function() {});
+    }
+
+    function scheduleFollowUpPoll() {
+        if (followUpTimer) clearTimeout(followUpTimer);
+        followUpTimer = setTimeout(function() {
+            followUpTimer = null;
+            fetchSnapshotOnly();
+        }, 550);
+    }
+
     window.refreshMarantzControl = function() {
         var url = webroot + 'plugins/MarantzHTTP/control.json?rec=' + activeRec + '&zone=' + activeZone + '&refresh=1';
         fetch(url, { cache: 'no-store' })
             .then(function(r) { return r.json(); })
-            .then(function(data) { renderPayload(data); })
+            .then(function(data) {
+                renderPayload(data);
+                scheduleFollowUpPoll();
+            })
             .catch(function() { showToast('Refresh failed', true); });
     };
 
@@ -513,6 +535,7 @@
                 renderPayload(data);
                 if (data && data.ok) {
                     showToast((data.command || action) + ' (' + (data.transport || 'http').toUpperCase() + ')', false);
+                    scheduleFollowUpPoll();
                 } else {
                     showToast((data && data.error) || 'Command failed', true);
                 }
@@ -523,7 +546,10 @@
     window.addEventListener('load', function() {
         refreshMarantzControl();
         setInterval(function() {
-            var url = webroot + 'plugins/MarantzHTTP/control.json?rec=' + activeRec + '&zone=' + activeZone;
+            if (typeof document !== 'undefined' && document.hidden) return;
+            pollTickCount++;
+            var useRefresh = (pollTickCount % 2 === 0) ? '&refresh=1' : '';
+            var url = webroot + 'plugins/MarantzHTTP/control.json?rec=' + activeRec + '&zone=' + activeZone + useRefresh;
             fetch(url, { cache: 'no-store' })
                 .then(function(r) { return r.json(); })
                 .then(function(data) { renderPayload(data); })

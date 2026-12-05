@@ -590,6 +590,138 @@ sub getPlaylistsAjax {
     }, '{"success":1,"playlists":[],"dynamic_playlists":[]}');
 }
 
+# AJAX endpoint to fetch custom renamed input sources from receiver
+# Fallback order: POST AppCommand.xml -> GET formMainZone_MainZoneXml.xml -> Telnet SSFUN ?
+sub fetchCustomNamesAjax {
+    my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
+    my $rec_idx    = (defined $params && $params->{rec} && int($params->{rec}) == 2) ? 2 : 1;
+    my $prefix     = _recPrefix($rec_idx);
+    my $default_ip = $prefs->get("${prefix}ip");
+    my $def_port   = $prefs->get("${prefix}port") || '8080';
+    my $def_tport  = $prefs->get("${prefix}telnet_port") || '23';
+    my $ip         = _sanitizeIp((defined $params && $params->{ip}) ? $params->{ip} : $default_ip);
+    my $port       = _sanitizePort((defined $params && $params->{port}) ? $params->{port} : $def_port);
+    my $tport      = _sanitizePort((defined $params && $params->{telnet_port}) ? $params->{telnet_port} : $def_tport);
+    $tport = '23' if !$tport || $tport > 65535;
+
+    my $reply = sub {
+        return _sendJsonResponse($classOrClient, $params, $callback, $httpClient, $response, shift, '{"success":0}');
+    };
+
+    unless ($ip) {
+        return $reply->({
+            success  => 0,
+            receiver => $rec_idx,
+            error    => "Receiver $rec_idx IP address is not configured",
+        });
+    }
+
+    eval { require Plugins::MarantzHTTP::Plugin; } unless Plugins::MarantzHTTP::Plugin->can('parseAppCommandRenameXml');
+
+    my $reply_with_entries = sub {
+        my ($method, $entries) = @_;
+        $entries ||= [];
+        my @active  = grep { !$_->{deleted} } @$entries;
+        my @renamed = grep { $_->{renamed} } @active;
+        my $formatted = join('; ', map { "$_->{key}=$_->{name}" } @renamed);
+        return $reply->({
+            success       => 1,
+            receiver      => $rec_idx,
+            method        => $method,
+            total_sources => scalar(@active),
+            renamed_count => scalar(@renamed),
+            renamed       => [ map { { key => $_->{key}, norm => $_->{norm}, name => $_->{name} } } @renamed ],
+            formatted     => $formatted,
+        });
+    };
+
+    my $try_telnet = sub {
+        eval {
+            Plugins::MarantzHTTP::Plugin::queryTelnetSourceNamesAsync($rec_idx, $ip, $tport, sub {
+                my $lines = shift || [];
+                my $entries = Plugins::MarantzHTTP::Plugin::parseTelnetSsfunLines($lines);
+                if (@$entries) {
+                    $reply_with_entries->('Telnet SSFUN', $entries);
+                } else {
+                    $reply->({
+                        success  => 0,
+                        receiver => $rec_idx,
+                        error    => "Receiver $rec_idx did not return source names via HTTP or Telnet ($ip:$port / $tport)",
+                    });
+                }
+            });
+        };
+        if ($@) {
+            $reply->({
+                success  => 0,
+                receiver => $rec_idx,
+                error    => "Fetch error: $@",
+            });
+        }
+    };
+
+    my $try_mainzone = sub {
+        my ($mz_port, $next_cb) = @_;
+        my $mz_url = "http://$ip:$mz_port/goform/formMainZone_MainZoneXml.xml";
+        eval {
+            require Slim::Networking::SimpleAsyncHTTP;
+            my $http = Slim::Networking::SimpleAsyncHTTP->new(
+                sub {
+                    my $res = shift;
+                    my $xml = eval { $res->content() } || eval { $res->result() } || '';
+                    my $entries = Plugins::MarantzHTTP::Plugin::parseMainZoneRenameXml($xml);
+                    if (@$entries) {
+                        $reply_with_entries->('MainZoneXml.xml', $entries);
+                    } else {
+                        $next_cb->();
+                    }
+                },
+                sub { $next_cb->(); },
+                { timeout => 3 }
+            );
+            $http->get($mz_url);
+        };
+        if ($@) {
+            $next_cb->();
+        }
+    };
+
+    my $try_mainzone_chain = sub {
+        $try_mainzone->($port, sub {
+            if ($port ne '80') {
+                $try_mainzone->('80', $try_telnet);
+            } else {
+                $try_telnet->();
+            }
+        });
+    };
+
+    # Step 1: POST AppCommand.xml (2016+ Denon/Marantz receivers)
+    my $app_url  = "http://$ip:$port/goform/AppCommand.xml";
+    my $app_body = qq{<?xml version="1.0" encoding="utf-8"?><tx><cmd id="1">GetRenameSource</cmd><cmd id="2">GetDeletedSource</cmd></tx>};
+    eval {
+        require Slim::Networking::SimpleAsyncHTTP;
+        my $http = Slim::Networking::SimpleAsyncHTTP->new(
+            sub {
+                my $res = shift;
+                my $xml = eval { $res->content() } || eval { $res->result() } || '';
+                my $entries = Plugins::MarantzHTTP::Plugin::parseAppCommandRenameXml($xml);
+                if (@$entries) {
+                    $reply_with_entries->('AppCommand.xml', $entries);
+                } else {
+                    $try_mainzone_chain->();
+                }
+            },
+            sub { $try_mainzone_chain->(); },
+            { timeout => 3 }
+        );
+        $http->post($app_url, 'Content-Type' => 'text/xml; charset=utf-8', $app_body);
+    };
+    if ($@) {
+        $try_mainzone_chain->();
+    }
+}
+
 # AJAX endpoint to detect receiver capabilities (supports rec=1 or rec=2, or custom IP/port)
 sub detectReceiverAjax {
     my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
@@ -776,11 +908,11 @@ sub beforeRender {
                     require Plugins::MarantzHTTP::Plugin;
                     $c = Plugins::MarantzHTTP::Plugin::getCustomInputLabel($rec, $_->{value}, '');
                 };
-                { value => $_->{value}, name => ($c ? "$c ($_->{name})" : $_->{name}) };
+                { value => $_->{value}, default_name => $_->{name}, name => ($c ? "$c ($_->{name})" : $_->{name}) };
             } @$list ];
         };
-        $params->{"sources_${rp}z1"}       = $custom_raw ne '' ? $apply_custom->(getDefaultSourcesZ1()) : [ @{ getDefaultSourcesZ1() } ];
-        $params->{"sources_${rp}z2"}       = $custom_raw ne '' ? $apply_custom->(getDefaultSourcesZ2()) : [ @{ getDefaultSourcesZ2() } ];
+        $params->{"sources_${rp}z1"}       = $apply_custom->(getDefaultSourcesZ1());
+        $params->{"sources_${rp}z2"}       = $apply_custom->(getDefaultSourcesZ2());
         my $eff_brand = 'unknown';
         my $eff_eq    = 'both';
         my $det_model = '';

@@ -498,6 +498,11 @@ sub reset_env {
     is($st->{buffer}, '', 'Buffer cleared after completing split MV37\\r line');
     is($z1->volume(), 37, 'Split Telnet frame MV + 37\\r updates client volume to 37');
 
+    # 3b2. Telnet IAC negotiation bytes (0xFF ...) are stripped cleanly before parsing
+    syswrite($avr_sock, "\xFF\xFB\x01\xFF\xFD\x03MV44\r");
+    Plugins::MarantzHTTP::Plugin::_onTelnetReadable(1, $plugin_sock);
+    is($z1->volume(), 44, 'Telnet IAC bytes stripped cleanly before MV44\r volume update');
+
     # 3c. Unbounded buffer protection (> 8192 bytes without newline truncates to 1024)
     syswrite($avr_sock, ('X' x 9000));
     for (1 .. 3) {

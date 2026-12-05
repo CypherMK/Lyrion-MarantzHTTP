@@ -39,13 +39,91 @@ BEGIN {
     sub preferences { return bless {}, 'Mock::SettingsPrefs'; }
     package Mock::SettingsPrefs;
     sub get { '' }
+    sub init {}
+    sub setChange {}
 
     $INC{'Slim/Utils/Log.pm'} = __FILE__;
     package Slim::Utils::Log;
     use Exporter 'import';
     our @EXPORT = qw(logger);
     sub logger { return bless {}, 'Mock::SettingsLog'; }
+    sub addLogCategory { return bless {}, 'Mock::SettingsLog'; }
     package Mock::SettingsLog;
+    sub is_debug { 0 }
+    sub is_info  { 0 }
+    sub debug {}
+    sub info  {}
+    sub warn  {}
+    sub error {}
+
+    unless ($INC{'JSON/XS.pm'} || $INC{'JSON.pm'} || $INC{'JSON/PP.pm'}) {
+        $INC{'JSON/PP.pm'} = __FILE__;
+        package JSON::PP;
+        sub _enc {
+            my $v = shift;
+            return 'null' unless defined $v;
+            if (ref($v) eq 'ARRAY') { return '[' . join(',', map { _enc($_) } @$v) . ']'; }
+            if (ref($v) eq 'HASH') {
+                return '{' . join(',', map {
+                    (my $k = $_) =~ s/"/\\"/g;
+                    '"' . $k . '":' . _enc($v->{$_});
+                } sort keys %$v) . '}';
+            }
+            if ($v =~ /^-?\d+(?:\.\d+)?$/ && $v !~ /^0\d/) { return $v; }
+            (my $s = "$v") =~ s/\\/\\\\/g;
+            $s =~ s/"/\\"/g;
+            return '"' . $s . '"';
+        }
+        sub encode_json { return _enc(shift); }
+    }
+
+    $INC{'Slim/Networking/SimpleAsyncHTTP.pm'} = __FILE__;
+    package Slim::Networking::SimpleAsyncHTTP;
+    our @MOCK_HTTP_RESPONSES;
+    sub new {
+        my ($cls, $cb, $ecb, $opts) = @_;
+        return bless { cb => $cb, ecb => $ecb, opts => $opts }, $cls;
+    }
+    sub get {
+        my ($self, $url) = @_;
+        my $handler = shift @MOCK_HTTP_RESPONSES;
+        if ($handler && $handler->{ok}) {
+            my $res = bless { body => $handler->{body} }, 'Mock::HttpRes';
+            $self->{cb}->($res) if $self->{cb};
+        } else {
+            $self->{ecb}->($self, ($handler && $handler->{err}) || 'HTTP error') if $self->{ecb};
+        }
+    }
+    sub post {
+        my ($self, $url, @args) = @_;
+        $self->get($url);
+    }
+    package Mock::HttpRes;
+    sub content { $_[0]->{body} }
+    sub result  { $_[0]->{body} }
+
+    $INC{'Slim/Utils/Timers.pm'} = __FILE__;
+    package Slim::Utils::Timers;
+    sub setTimer {}
+    sub killTimers {}
+
+    $INC{'Slim/Plugin/Base.pm'} = __FILE__;
+    package Slim::Plugin::Base;
+    sub initPlugin {}
+
+    $INC{'Slim/Control/Request.pm'} = __FILE__;
+    package Slim::Control::Request;
+    sub subscribe {}
+
+    $INC{'Slim/Player/Client.pm'} = __FILE__;
+    package Slim::Player::Client;
+    sub clients { () }
+
+    $INC{'Slim/Utils/Strings.pm'} = __FILE__;
+    package Slim::Utils::Strings;
+    use Exporter 'import';
+    our @EXPORT_OK = qw(string);
+    sub string { return shift; }
 }
 
 package main;
@@ -137,6 +215,40 @@ for my $k (qw(
     startup_delay_z1 startup_delay_z2 r2_startup_delay_z1 r2_startup_delay_z2
 )) {
     is($pnames{$k} ? 1 : 0, 1, "_buildPrefNames includes $k");
+}
+
+# fetchCustomNamesAjax tests (missing IP, AppCommand.xml primary, MainZoneXml.xml fallback)
+require "$plugin_root/MarantzHTTP/Plugin.pm";
+$INC{'Plugins/MarantzHTTP/Plugin.pm'} = "$plugin_root/MarantzHTTP/Plugin.pm";
+
+{
+    my $out_missing;
+    Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax(undef, { rec => 1, ip => '' }, sub { $out_missing = ${ $_[2] }; });
+    is(($out_missing =~ /"success":0/ && $out_missing =~ /not configured/) ? 1 : 0, 1,
+        'fetchCustomNamesAjax rejects missing IP cleanly');
+
+    @Slim::Networking::SimpleAsyncHTTP::MOCK_HTTP_RESPONSES = (
+        {
+            ok   => 1,
+            body => '<rx><cmd id="1"><function><name>SAT/CBL</name><rename>Ziggo</rename></function><function><name>GAME</name><rename>PS5</rename></function></cmd></rx>',
+        },
+    );
+    my $out_app;
+    Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax(undef, { rec => 1, ip => '192.168.1.100', port => '8080' }, sub { $out_app = ${ $_[2] }; });
+    is(($out_app =~ /"success":1/ && $out_app =~ /"method":"AppCommand\.xml"/ && $out_app =~ /CBL(?:\\)?\/SAT=Ziggo; GAME=PS5/) ? 1 : 0, 1,
+        'fetchCustomNamesAjax uses AppCommand.xml when available');
+
+    @Slim::Networking::SimpleAsyncHTTP::MOCK_HTTP_RESPONSES = (
+        { ok => 0, err => '403 Forbidden' },
+        {
+            ok   => 1,
+            body => '<item><InputFuncList><value>TV</value><value>BD</value></InputFuncList><RenameSource><value>OLED TV</value><value>Blu-ray</value></RenameSource></item>',
+        },
+    );
+    my $out_mz;
+    Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax(undef, { rec => 1, ip => '192.168.1.100', port => '8080' }, sub { $out_mz = ${ $_[2] }; });
+    is(($out_mz =~ /"success":1/ && $out_mz =~ /"method":"MainZoneXml\.xml"/ && $out_mz =~ /TV=OLED TV/ && $out_mz =~ /"renamed_count":1/) ? 1 : 0, 1,
+        'fetchCustomNamesAjax falls back to formMainZone_MainZoneXml.xml when AppCommand.xml fails');
 }
 
 print "1..$test_num\n";

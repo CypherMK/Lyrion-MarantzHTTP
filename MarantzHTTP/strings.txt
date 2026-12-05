@@ -1282,3 +1282,43 @@ PLUGIN_MARANTZHTTP_OPTION_NONE
 	FR	Aucun / Masqué
 	ES	Ninguno / Oculto
 	IT	Nessuno / Nascosto
+
+PLUGIN_MARANTZHTTP_FETCH_CUSTOM_NAMES
+	EN	Fetch from Receiver
+	NL	Ophalen vanaf receiver
+	DE	Vom Receiver abrufen
+	FR	Récupérer du récepteur
+	ES	Obtener del receptor
+	IT	Recupera dal ricevitore
+
+PLUGIN_MARANTZHTTP_FETCHING_CUSTOM_NAMES
+	EN	Fetching...
+	NL	Ophalen...
+	DE	Abrufen...
+	FR	Récupération...
+	ES	Obteniendo...
+	IT	Recupero...
+
+PLUGIN_MARANTZHTTP_CUSTOM_NAMES_LOADED
+	EN	renamed input(s) loaded
+	NL	hernoemde ingang(en) opgehaald
+	DE	umbenannte(r) Eingang/Eingänge geladen
+	FR	entrée(s) renommée(s) chargée(s)
+	ES	entrada(s) renombrada(s) cargada(s)
+	IT	ingresso/i rinominato/i caricato/i
+
+PLUGIN_MARANTZHTTP_CUSTOM_NAMES_NONE
+	EN	inputs checked; no custom names set on receiver
+	NL	bronnen gecontroleerd; geen hernoemde ingangen op receiver
+	DE	Eingänge geprüft; keine umbenannten Namen am Receiver
+	FR	entrées vérifiées ; aucun nom personnalisé sur l'ampli
+	ES	entradas comprobadas; sin nombres personalizados en el receptor
+	IT	ingressi verificati; nessun nome personalizzato sul ricevitore
+
+PLUGIN_MARANTZHTTP_CUSTOM_NAMES_FAILED
+	EN	Could not fetch input names from receiver
+	NL	Kon bronnamen niet ophalen vanaf receiver
+	DE	Eingangsnamen konnten nicht vom Receiver abgerufen werden
+	FR	Impossible de récupérer les noms d'entrées de l'ampli
+	ES	No se pudieron obtener los nombres de entrada del receptor
+	IT	Impossibile recuperare i nomi degli ingressi dal ricevitore
