@@ -425,6 +425,44 @@ $INC{'Plugins/MarantzHTTP/Control.pm'}  = "$plugin_root/MarantzHTTP/Control.pm";
 {
     Plugins::MarantzHTTP::Plugin->initPlugin();
     ok(scalar(grep { $_->{path} eq 'plugins/MarantzHTTP/customnames.json' } @WEB_PAGES) >= 1, 'initPlugin() registers plugins/MarantzHTTP/customnames.json');
+    ok(scalar(grep { $_->{path} eq 'plugins/MarantzHTTP/discover.json' } @WEB_PAGES) >= 1, 'initPlugin() registers plugins/MarantzHTTP/discover.json');
+}
+
+# --------------------------------------------------------------------------
+# 4. Hidden Sources Filtering in Control UI & Extended Active Snapshot State
+# --------------------------------------------------------------------------
+{
+    local $MOCK_PREFS{hidden_sources} = 'DVD; AUX1';
+    my $sources_filtered = Plugins::MarantzHTTP::Control::getSourcesForZone(1, 'MV');
+    ok(!grep({ $_->{value} eq 'SIDVD' || $_->{value} eq 'SIAUX1' } @$sources_filtered),
+        'Control::getSourcesForZone excludes hidden_sources DVD and AUX1');
+    ok(grep({ $_->{value} eq 'SITV' } @$sources_filtered),
+        'Control::getSourcesForZone retains visible SITV source');
+
+    my $req_menu_filtered = Mock::CliRequest->new(client => $MOCK_CLIENTS[0], params => { level => 'sources' });
+    Plugins::MarantzHTTP::Control::jiveMenu($req_menu_filtered);
+    my $items_filtered = $req_menu_filtered->loop_items('item_loop');
+    ok(!grep({ $_->{text} =~ /^DVD\b/ } @$items_filtered),
+        'jiveMenu excludes hidden DVD source from player extras menu');
+
+    my $resp2 = Mock::HttpResponse->new();
+    my $json_qs;
+    Plugins::MarantzHTTP::Control::controlAjax(
+        $MOCK_CLIENTS[0],
+        { rec => 1, zone => 'MV', action => 'quickselect', value => 'MSSMART2' },
+        sub { $json_qs = ${ $_[2] }; },
+        undef,
+        $resp2
+    );
+    ok(defined($json_qs) && $json_qs =~ /"quick_select"\s*:\s*"MSSMART2"/ && $json_qs =~ /"source_label"\s*:\s*"/,
+        'controlAjax returns active quick_select and source_label in snapshot JSON');
+    open my $cfh, '<', "$plugin_root/MarantzHTTP/HTML/EN/plugins/MarantzHTTP/control.html"
+        or die "Cannot read control.html: $!";
+    local $/;
+    my $chtml = <$cfh>;
+    close $cfh;
+    ok($chtml =~ m{plugins/MarantzHTTP/settings/basic\.html} && $chtml !~ m{settings/plugins/MarantzHTTP/basic\.html},
+        'control.html Instellingen button links to valid plugins/MarantzHTTP/settings/basic.html route');
 }
 
 print "1..$test_num\n";

@@ -157,6 +157,7 @@
     cursor: pointer !important;
     margin: 0 !important;
 }
+
 </style>
 
 [% BLOCK marantz_receiver_general %]
@@ -167,8 +168,9 @@
     [% SET p_standby_poll = "pref_${r_prefix}standby_poll_interval" %]
     [% SET p_telnet       = "pref_${r_prefix}telnet_enabled" %]
     [% SET p_telnet_port  = "pref_${r_prefix}telnet_port" %]
-    [% SET p_custom_names = "pref_${r_prefix}custom_names" %]
-    [% SET p_brand        = "pref_${r_prefix}receiver_brand" %]
+    [% SET p_custom_names   = "pref_${r_prefix}custom_names" %]
+    [% SET p_hidden_sources = "pref_${r_prefix}hidden_sources" %]
+    [% SET p_brand          = "pref_${r_prefix}receiver_brand" %]
     [% SET p_room_eq      = "pref_${r_prefix}room_eq_type" %]
     <fieldset class="marantz-group">
         <legend>[% section_key | string %]</legend>
@@ -180,8 +182,11 @@
             </div>
             <div class="marantz-control">
                 <input type="text" class="stdedit" name="[% p_ip %]" id="[% r_prefix %]ip" value="[% prefs.$p_ip | html %]" placeholder="[% ip_placeholder %]" style="width: 200px;">
+                <input type="button" class="stdbtn" onclick="discoverReceiversForTab(this, '[% r_prefix %]')" value="[% 'PLUGIN_MARANTZHTTP_DISCOVER_RECEIVERS' | string %]" style="cursor: pointer; padding: 2px 10px;">
+                <span id="[% r_prefix %]discover_badge" class="marantz-badge" style="display: none;"></span>
             </div>
         </div>
+        <div id="[% r_prefix %]discover_results" class="marantz-discover-box" style="display: none; margin: 2px 0 12px 248px; padding: 8px 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px;"></div>
 
         <div class="marantz-row">
             <label class="marantz-label" for="[% r_prefix %]port">[% "PLUGIN_MARANTZHTTP_PORT" | string %]</label>
@@ -254,6 +259,8 @@
                 <span id="[% r_prefix %]custom_names_badge" style="display: none; font-size: 11px; font-weight: bold; margin-left: 4px;"></span>
             </div>
         </div>
+
+        <input type="hidden" name="[% p_hidden_sources %]" id="[% r_prefix %]hidden_sources" value="[% prefs.$p_hidden_sources | html %]">
 
         <div class="marantz-row">
             <label class="marantz-label" for="[% r_prefix %]receiver_brand">[% "PLUGIN_MARANTZHTTP_RECEIVER_BRAND" | string %]</label>
@@ -1019,6 +1026,132 @@
         }
     }
 
+    function selectDiscoveredReceiver(rPrefix, ip, port, brand, roomEq, model) {
+        rPrefix = rPrefix || '';
+        var ipInput   = document.getElementById(rPrefix + 'ip');
+        var portInput = document.getElementById(rPrefix + 'port');
+        if (ipInput && ip) ipInput.value = ip;
+        if (portInput && port) portInput.value = port;
+
+        var brandSel = document.getElementById(rPrefix + 'receiver_brand');
+        if (brand && (!brandSel || brandSel.value === 'auto')) {
+            filterBrandQuickSelects(rPrefix, brand);
+        }
+        var eqSel = document.getElementById(rPrefix + 'room_eq_type');
+        if (roomEq && (!eqSel || eqSel.value === 'auto')) {
+            filterRoomEqOptions(rPrefix, roomEq);
+        }
+
+        var badge = document.getElementById(rPrefix + 'discover_badge');
+        if (badge) {
+            badge.style.display = 'inline-block';
+            badge.style.color = '#15803d';
+            badge.innerText = '\u2713 ' + (model || ip) + ' (' + ip + ':' + (port || '8080') + ') [% "PLUGIN_MARANTZHTTP_DISCOVER_APPLIED" | string %]';
+        }
+    }
+
+    function discoverReceiversForTab(btn, rPrefix) {
+        rPrefix = rPrefix || '';
+        var recIdx = (rPrefix === 'r2_') ? 2 : 1;
+        var origVal = btn ? btn.value : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.value = "[% 'PLUGIN_MARANTZHTTP_DISCOVERING' | string %]";
+        }
+
+        var badge   = document.getElementById(rPrefix + 'discover_badge');
+        var box     = document.getElementById(rPrefix + 'discover_results');
+        var ipInput = document.getElementById(rPrefix + 'ip');
+        if (box) {
+            box.style.display = 'none';
+            box.innerHTML = '';
+        }
+
+        var hintIp = ipInput ? ipInput.value.replace(/^\s+|\s+$/g, '') : '';
+        var url = getMarantzWebroot() + "plugins/MarantzHTTP/discover.json?rec=" + recIdx + (hintIp ? ("&ip=" + encodeURIComponent(hintIp)) : "");
+        fetch(url, { cache: 'no-store' })
+            .then(function(res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            })
+            .then(function(data) {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.value = origVal;
+                }
+                var list = (data && data.receivers) ? data.receivers : [];
+                if (data && data.success && list.length > 0) {
+                    if (badge) {
+                        badge.style.display = 'inline-block';
+                        badge.style.color = '#15803d';
+                        badge.innerText = '\u2713 ' + list.length + ' [% "PLUGIN_MARANTZHTTP_DISCOVER_FOUND" | string %]';
+                    }
+                    if (list.length === 1 && ipInput && !ipInput.value.replace(/^\s+|\s+$/g, '')) {
+                        var only = list[0];
+                        selectDiscoveredReceiver(rPrefix, only.ip, only.port, only.brand, only.room_eq, only.model);
+                    }
+                    if (box) {
+                        box.style.display = 'block';
+                        box.innerHTML = '';
+                        for (var i = 0; i < list.length; i++) {
+                            (function(item) {
+                                var row = document.createElement('div');
+                                row.style.display = 'flex';
+                                row.style.alignItems = 'center';
+                                row.style.justifyContent = 'space-between';
+                                row.style.gap = '10px';
+                                row.style.padding = '4px 0';
+                                if (i > 0) row.style.borderTop = '1px solid #e2e8f0';
+
+                                var info = document.createElement('span');
+                                var brandTag = item.brand ? ('[' + item.brand.toUpperCase() + '] ') : '';
+                                var pwrTag = (item.power && item.power !== 'UNKNOWN') ? (' \u00b7 ' + item.power) : '';
+                                info.innerText = brandTag + (item.label || (item.ip + ':' + item.port)) + pwrTag;
+                                info.style.fontWeight = '600';
+                                info.style.color = '#1e293b';
+
+                                var useBtn = document.createElement('button');
+                                useBtn.type = 'button';
+                                useBtn.className = 'stdbtn';
+                                useBtn.style.cursor = 'pointer';
+                                useBtn.style.padding = '2px 10px';
+                                useBtn.innerText = '[% "PLUGIN_MARANTZHTTP_DISCOVER_USE" | string %]';
+                                useBtn.onclick = function() {
+                                    selectDiscoveredReceiver(rPrefix, item.ip, item.port, item.brand, item.room_eq, item.model);
+                                };
+
+                                row.appendChild(info);
+                                row.appendChild(useBtn);
+                                box.appendChild(row);
+                            })(list[i]);
+                        }
+                    }
+                } else {
+                    if (badge) {
+                        badge.style.display = 'inline-block';
+                        badge.style.color = '#b45309';
+                        badge.innerText = (data && data.error) ? ('\u2715 ' + data.error) : '0 [% "PLUGIN_MARANTZHTTP_DISCOVER_FOUND" | string %]';
+                    }
+                    if (box) {
+                        box.style.display = 'block';
+                        box.style.color = '#475569';
+                        box.innerText = '[% "PLUGIN_MARANTZHTTP_DISCOVER_NONE" | string %]';
+                    }
+                }
+            })
+            .catch(function() {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.value = origVal;
+                }
+                if (badge) {
+                    badge.style.display = 'inline-block';
+                    badge.style.color = '#dc2626';
+                    badge.innerText = '\u2715 [% "PLUGIN_MARANTZHTTP_DISCOVER_FAILED" | string %]';
+                }
+            });
+    }
+
     function detectReceiverCapabilities(btn, recIdx) {
         recIdx = recIdx || 1;
         var originalText = btn ? (btn.value || btn.innerHTML) : '';
@@ -1153,24 +1286,52 @@
         return { list: list, map: map };
     }
 
+    function _parseHiddenSourceNorms(raw) {
+        var map = {};
+        if (!raw) return map;
+        var parts = String(raw).split(/[;\r\n,]+/);
+        for (var i = 0; i < parts.length; i++) {
+            var norm = _normalizeCustomSourceKey(parts[i]);
+            if (norm) map[norm] = true;
+        }
+        return map;
+    }
+
     function updateCustomSourceDropdowns(rPrefix) {
         rPrefix = rPrefix || '';
         var inp = document.getElementById(rPrefix + 'custom_names');
+        var hsInp = document.getElementById(rPrefix + 'hidden_sources');
         var parsed = _parseCustomNamesEntries(inp ? inp.value : '');
+        var hiddenMap = _parseHiddenSourceNorms(hsInp ? hsInp.value : '');
         var zones = ['z1', 'z2'];
         for (var z = 0; z < zones.length; z++) {
             var sel = document.getElementById(rPrefix + 'source_' + zones[z]);
             if (!sel) continue;
-            for (var i = 0; i < sel.options.length; i++) {
-                var opt = sel.options[i];
-                var defName = opt.getAttribute('data-default-name');
-                if (!defName) {
-                    defName = opt.text;
-                    opt.setAttribute('data-default-name', defName);
+            if (!sel._marantzMasterOptions) {
+                var master = [];
+                for (var m = 0; m < sel.options.length; m++) {
+                    var o = sel.options[m];
+                    var dn = o.getAttribute('data-default-name') || o.text;
+                    master.push({ value: o.value, defaultName: dn });
                 }
-                var norm = _normalizeCustomSourceKey(opt.value);
+                sel._marantzMasterOptions = master;
+            }
+            var curVal = sel.value;
+            var curNorm = _normalizeCustomSourceKey(curVal);
+            sel.innerHTML = '';
+            for (var i = 0; i < sel._marantzMasterOptions.length; i++) {
+                var item = sel._marantzMasterOptions[i];
+                var norm = _normalizeCustomSourceKey(item.value);
+                if (norm && hiddenMap[norm] && norm !== curNorm) {
+                    continue;
+                }
+                var opt = document.createElement('option');
+                opt.value = item.value;
+                opt.setAttribute('data-default-name', item.defaultName);
                 var custom = norm && Object.prototype.hasOwnProperty.call(parsed.map, norm) ? parsed.map[norm] : '';
-                opt.text = custom ? (custom + ' (' + defName + ')') : defName;
+                opt.text = custom ? (custom + ' (' + item.defaultName + ')') : item.defaultName;
+                if (item.value === curVal) opt.selected = true;
+                sel.appendChild(opt);
             }
         }
     }
@@ -1205,6 +1366,8 @@
                 }
                 if (data && data.success) {
                     var renamed = data.renamed || [];
+                    var deleted = data.deleted || [];
+                    var hsInput = document.getElementById(rPrefix + 'hidden_sources');
                     if (renamed.length > 0 && cnInput) {
                         var cur = _parseCustomNamesEntries(cnInput.value);
                         var avrByNorm = {};
@@ -1232,11 +1395,21 @@
                             merged.push(item.key + '=' + item.name);
                         }
                         cnInput.value = merged.join('; ');
+                    }
+                    if (hsInput && typeof data.deleted_formatted === 'string') {
+                        hsInput.value = data.deleted_formatted;
+                        updateCustomSourceDropdowns(rPrefix);
+                    }
+                    if (renamed.length > 0 || deleted.length > 0) {
                         updateCustomSourceDropdowns(rPrefix);
                         if (badge) {
                             badge.style.display = 'inline-block';
                             badge.style.color = '#15803d';
-                            badge.innerText = '\u2713 ' + renamed.length + ' [% "PLUGIN_MARANTZHTTP_CUSTOM_NAMES_LOADED" | string %] (' + (data.method || 'AVR') + ')';
+                            if (deleted.length > 0) {
+                                badge.innerText = '\u2713 ' + renamed.length + ' / ' + deleted.length + ' [% "PLUGIN_MARANTZHTTP_CUSTOM_AND_HIDDEN_LOADED" | string %] (' + (data.method || 'AVR') + ')';
+                            } else {
+                                badge.innerText = '\u2713 ' + renamed.length + ' [% "PLUGIN_MARANTZHTTP_CUSTOM_NAMES_LOADED" | string %] (' + (data.method || 'AVR') + ')';
+                            }
                         }
                     } else if (badge) {
                         badge.style.display = 'inline-block';
@@ -1264,7 +1437,19 @@
             });
     }
 
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() {
+            updateCustomSourceDropdowns('');
+            updateCustomSourceDropdowns('r2_');
+        });
+    } else {
+        updateCustomSourceDropdowns('');
+        updateCustomSourceDropdowns('r2_');
+    }
+
     window.addEventListener('load', function() {
+        updateCustomSourceDropdowns('');
+        updateCustomSourceDropdowns('r2_');
         for (var i = 0; i < MARANTZ_ZONE_PREFIXES.length; i++) {
             var p = MARANTZ_ZONE_PREFIXES[i];
             var el = document.getElementById('playlist_type_' + p);

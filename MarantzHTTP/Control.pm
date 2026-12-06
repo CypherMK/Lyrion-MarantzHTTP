@@ -104,6 +104,7 @@ sub getSourcesForZone {
 
     my @out;
     for my $item (@$raw_list) {
+        next if Plugins::MarantzHTTP::Plugin::isSourceHiddenForReceiver($rec, $item->{value});
         my $custom = Plugins::MarantzHTTP::Plugin::getCustomInputLabel($rec, $item->{value}, '');
         push @out, {
             value => $item->{value},

@@ -38,7 +38,9 @@ BEGIN {
     our @EXPORT = qw(preferences);
     sub preferences { return bless {}, 'Mock::SettingsPrefs'; }
     package Mock::SettingsPrefs;
-    sub get { '' }
+    our %STORE;
+    sub get { my ($s, $k) = @_; return exists $STORE{$k} ? $STORE{$k} : ''; }
+    sub set { my ($s, $k, $v) = @_; $STORE{$k} = $v; }
     sub init {}
     sub setChange {}
 
@@ -156,6 +158,8 @@ my $params = {
     pref_startup_delay_z2     => '99',
     pref_r2_startup_delay_z1  => '0',
     pref_r2_startup_delay_z2  => '',
+    pref_hidden_sources       => '  DVD ; AUX1  ',
+    pref_r2_hidden_sources    => '   PHONO  ',
 };
 
 Plugins::MarantzHTTP::Settings::_sanitizeSubmittedParams($params);
@@ -213,9 +217,12 @@ my %pnames = map { $_ => 1 } Plugins::MarantzHTTP::Settings::_buildPrefNames();
 for my $k (qw(
     quick_select_z1 quick_select_z2 r2_quick_select_z1 r2_quick_select_z2
     startup_delay_z1 startup_delay_z2 r2_startup_delay_z1 r2_startup_delay_z2
+    hidden_sources r2_hidden_sources
 )) {
     is($pnames{$k} ? 1 : 0, 1, "_buildPrefNames includes $k");
 }
+is($params->{pref_hidden_sources}, 'DVD ; AUX1', '_sanitize trims hidden_sources');
+is($params->{pref_r2_hidden_sources}, 'PHONO', '_sanitize trims r2_hidden_sources');
 
 # fetchCustomNamesAjax tests (missing IP, AppCommand.xml primary, MainZoneXml.xml fallback)
 require "$plugin_root/MarantzHTTP/Plugin.pm";
@@ -249,6 +256,52 @@ $INC{'Plugins/MarantzHTTP/Plugin.pm'} = "$plugin_root/MarantzHTTP/Plugin.pm";
     Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax(undef, { rec => 1, ip => '192.168.1.100', port => '8080' }, sub { $out_mz = ${ $_[2] }; });
     is(($out_mz =~ /"success":1/ && $out_mz =~ /"method":"MainZoneXml\.xml"/ && $out_mz =~ /TV=OLED TV/ && $out_mz =~ /"renamed_count":1/) ? 1 : 0, 1,
         'fetchCustomNamesAjax falls back to formMainZone_MainZoneXml.xml when AppCommand.xml fails');
+}
+
+# discoverReceiversAjax test
+{
+    no warnings "once";
+    my $captured_opts;
+    local $Plugins::MarantzHTTP::Plugin::SSDP_TEST_DISCOVERY_FN = sub {
+        my ($cb, $opts) = @_;
+        $captured_opts = $opts;
+        $cb->([
+            { ip => '192.168.20.93', port => '8080', brand => 'denon', model => 'AVR-X3800H', label => 'AVR-X3800H - 192.168.20.93:8080', goform_verified => 1 },
+        ], { method => 'subnet', scanned_ips => 508, scanned_subnets => ['192.168.20'], raw_packets => 0 });
+    };
+    my $out_disc;
+    Plugins::MarantzHTTP::Settings::discoverReceiversAjax(undef, { rec => 2, ip => 'http://192.168.20.93:8080' }, sub { $out_disc = ${ $_[2] }; });
+    is($captured_opts->{ip_hint}, '192.168.20.93', 'discoverReceiversAjax forwards sanitized ip_hint to discovery engine');
+    is(($out_disc =~ /"success":1/ && $out_disc =~ /"count":1/ && $out_disc =~ /192\.168\.20\.93/ && $out_disc =~ /"receiver":2/ && $out_disc =~ /"method":"subnet"/) ? 1 : 0, 1,
+        'discoverReceiversAjax returns JSON list and discovery method metadata');
+}
+
+# fetchCustomNamesAjax returns deleted/hidden sources from GetDeletedSource / SourceDelete
+{
+    @Slim::Networking::SimpleAsyncHTTP::MOCK_HTTP_RESPONSES = (
+        {
+            ok   => 1,
+            body => '<rx><cmd id="1"><function><name>SAT/CBL</name><rename>Ziggo</rename></function><function><name>DVD</name><rename>DVD</rename></function></cmd><cmd id="2"><function><name>SAT/CBL</name><use>1</use></function><function><name>DVD</name><use>0</use></function></cmd></rx>',
+        },
+    );
+    my $out_del;
+    Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax(undef, { rec => 1, ip => '192.168.1.100', port => '8080' }, sub { $out_del = ${ $_[2] }; });
+    is(($out_del =~ /"success":1/ && $out_del =~ /"deleted_count":1/ && $out_del =~ /"deleted_formatted":"DVD"/) ? 1 : 0, 1,
+        'fetchCustomNamesAjax returns deleted_count and deleted_formatted from GetDeletedSource');
+
+    @Slim::Networking::SimpleAsyncHTTP::MOCK_HTTP_RESPONSES = (
+        { ok => 0, err => '403 Forbidden' },
+        {
+            ok   => 1,
+            body => '<item><InputFuncList><value>TV</value><value>BD</value><value>AUX1</value></InputFuncList><RenameSource><value>OLED TV</value><value>Blu-ray</value><value>AUX1</value></RenameSource><SourceDelete><value>USE</value><value>USE</value><value>DEL</value></SourceDelete></item>',
+        },
+    );
+    my $out_mz_del;
+    Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax(undef, { rec => 1, ip => '192.168.1.100', port => '8080' }, sub { $out_mz_del = ${ $_[2] }; });
+    is(($out_mz_del =~ /"success":1/ && $out_mz_del =~ /"deleted_count":1/ && $out_mz_del =~ /"deleted_formatted":"AUX1"/) ? 1 : 0, 1,
+        'fetchCustomNamesAjax MainZoneXml fallback extracts SourceDelete DEL entries');
+    is(Slim::Utils::Prefs::preferences('plugin.marantzhttp')->get('hidden_sources'), 'AUX1',
+        'fetchCustomNamesAjax immediately persists hidden_sources pref');
 }
 
 print "1..$test_num\n";

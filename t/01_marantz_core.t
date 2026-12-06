@@ -169,6 +169,7 @@ BEGIN {
 
     $INC{'Slim/Networking/SimpleAsyncHTTP.pm'} = __FILE__;
     package Slim::Networking::SimpleAsyncHTTP;
+    our @MOCK_HTTP_RESPONSES;
     sub new {
         my ($cls, $cb, $err_cb, $opts) = @_;
         return bless { cb => $cb, err_cb => $err_cb, opts => $opts }, $cls;
@@ -176,8 +177,22 @@ BEGIN {
     sub get {
         my ($self, $url) = @_;
         push @main::HTTP_REQUESTS, $url;
+        if (@MOCK_HTTP_RESPONSES) {
+            my $next = shift @MOCK_HTTP_RESPONSES;
+            if ($next && $next->{ok}) {
+                my $body = $next->{body} // '';
+                my $res = bless { body => $body }, 'Mock::HttpRes';
+                $self->{cb}->($res) if ref($self->{cb}) eq 'CODE';
+            } else {
+                my $err = ($next && $next->{err}) || 'HTTP error';
+                $self->{err_cb}->($self, $err) if ref($self->{err_cb}) eq 'CODE';
+            }
+        }
         return 1;
     }
+    package Mock::HttpRes;
+    sub content { $_[0]->{body} }
+    sub result  { $_[0]->{body} }
 
     $INC{'Plugins/MarantzHTTP/Settings.pm'} = __FILE__;
     package Plugins::MarantzHTTP::Settings;
@@ -1092,6 +1107,195 @@ is(Plugins::MarantzHTTP::Plugin::_cleanCmdParam('NONE'), '', '_cleanCmdParam tre
     is($merged, 'CBL/SAT=Ziggo & Co; MSSMART1=Filmavond; GAME=PS5; AUX1=Switch, Slot:1',
         'mergeCustomInputNames updates matching alias without duplicate, keeps MSSMART1, appends new renamed inputs');
 
+}
+
+# --------------------------------------------------------------------------
+# 16. SSDP / UPnP Network Discovery Parsing, Filtering & Async Probing
+# --------------------------------------------------------------------------
+{
+    my $pkt1 = join("\r\n",
+        'HTTP/1.1 200 OK',
+        'CACHE-CONTROL: max-age=1800',
+        'LOCATION: http://192.168.1.50:60006/upnp/desc/aios_device/aios_device.xml',
+        'SERVER: Linux UPnP/1.0 Denon-Heos/1.0',
+        'ST: urn:schemas-upnp-org:device:MediaRenderer:1',
+        'USN: uuid:12345678-aaaa-bbbb-cccc-000678123456::urn:schemas-upnp-org:device:MediaRenderer:1',
+        '', ''
+    );
+    my $p1 = Plugins::MarantzHTTP::Plugin::parseSsdpResponse($pkt1, '192.168.1.50');
+    ok($p1 && $p1->{ip} eq '192.168.1.50', 'parseSsdpResponse extracts IP from HEOS SSDP response');
+    is($p1->{ssdp_port}, '60006', 'parseSsdpResponse extracts port 60006 from LOCATION');
+    is($p1->{st}, 'urn:schemas-upnp-org:device:MediaRenderer:1', 'parseSsdpResponse extracts ST header');
+
+    my $pkt_legacy = "HTTP/1.1 200 OK\r\nLocation: http://192.168.1.75:80/description.xml\r\nServer: KnOS/3.2 UPnP/1.0\r\n\r\n";
+    my $p2 = Plugins::MarantzHTTP::Plugin::parseSsdpResponse($pkt_legacy, '192.168.1.75');
+    is($p2->{ip}, '192.168.1.75', 'parseSsdpResponse handles case-insensitive Location header');
+    is($p2->{ssdp_port}, '80', 'parseSsdpResponse extracts legacy port 80');
+
+    is(Plugins::MarantzHTTP::Plugin::parseSsdpResponse('invalid', ''), undef, 'parseSsdpResponse rejects invalid packet');
+
+    my $desc_xml = '<root><device><friendlyName>Living Room</friendlyName><manufacturer>Marantz</manufacturer><modelName>CINEMA 50</modelName><modelNumber>CINEMA 50</modelNumber></device></root>';
+    my $desc = Plugins::MarantzHTTP::Plugin::parseUpnpDeviceDescriptionXml($desc_xml);
+    is($desc->{manufacturer}, 'Marantz', 'parseUpnpDeviceDescriptionXml extracts manufacturer');
+    is($desc->{model_name}, 'CINEMA 50', 'parseUpnpDeviceDescriptionXml extracts modelName');
+    is($desc->{brand}, 'marantz', 'parseUpnpDeviceDescriptionXml detects marantz brand');
+
+    is(Plugins::MarantzHTTP::Plugin::isDenonMarantzCandidate({ manufacturer => 'Sonos, Inc.', model_name => 'Sonos One' }), 0,
+        'isDenonMarantzCandidate filters out Sonos');
+    is(Plugins::MarantzHTTP::Plugin::isDenonMarantzCandidate({ manufacturer => 'Sound United', model_name => 'AVR-X3800H' }), 1,
+        'isDenonMarantzCandidate accepts Denon AVR-X3800H');
+    is(Plugins::MarantzHTTP::Plugin::isDenonMarantzCandidate({ manufacturer => 'Unknown', goform_verified => 1 }), 1,
+        'isDenonMarantzCandidate accepts goform_verified receiver');
+
+    my $built = Plugins::MarantzHTTP::Plugin::buildSsdpDiscoveryList([
+        { ip => '192.168.1.50', ssdp_port => '60006', brand => 'marantz', model_name => 'CINEMA 50', friendly_name => 'Living Room' },
+        { ip => '192.168.1.50', ssdp_port => '8080', control_port => '8080', goform_verified => 1, brand => 'marantz', model => 'CINEMA 50', friendly_name => 'Living Room', power => 'ON' },
+        { ip => '192.168.1.99', ssdp_port => '1400', manufacturer => 'Sonos, Inc.', model_name => 'Beam' },
+        { ip => '192.168.1.60', ssdp_port => '80', control_port => '80', goform_verified => 1, brand => 'denon', model => 'AVR-X2200W', power => 'STANDBY' },
+    ]);
+    is(scalar(@$built), 2, 'buildSsdpDiscoveryList deduplicates by IP and excludes non-Denon/Marantz devices');
+    is($built->[0]{ip}, '192.168.1.60', 'buildSsdpDiscoveryList sorts denon before marantz when both verified');
+    is($built->[0]{port}, '80', 'buildSsdpDiscoveryList preserves verified port 80');
+    is($built->[1]{port}, '8080', 'buildSsdpDiscoveryList prefers goform_verified port 8080 over 60006');
+    is($built->[1]{power}, 'ON', 'buildSsdpDiscoveryList keeps power state');
+
+    # End-to-end mock_packets discovery test with SimpleAsyncHTTP responses
+    @Slim::Networking::SimpleAsyncHTTP::MOCK_HTTP_RESPONSES = (
+        { ok => 1, body => '<root><device><friendlyName>Cinema Room</friendlyName><manufacturer>Marantz</manufacturer><modelName>SR6015</modelName></device></root>' },
+        { ok => 1, body => '<item><ZonePower><value>ON</value></ZonePower><ModelName><value>Marantz SR6015</value></ModelName><BrandCode><value>1</value></BrandCode></item>' },
+    );
+    my ($disc_list, $disc_meta);
+    Plugins::MarantzHTTP::Plugin::discoverReceiversAsync(sub {
+        ($disc_list, $disc_meta) = @_;
+    }, {
+        mock_packets => [
+            { raw => $pkt1, peer_ip => '192.168.1.50' },
+        ],
+    });
+    is(scalar(@$disc_list), 1, 'discoverReceiversAsync discovers 1 receiver from mock SSDP + HTTP probe');
+    is($disc_list->[0]{ip}, '192.168.1.50', 'discoverReceiversAsync returns receiver IP');
+    is($disc_list->[0]{port}, '8080', 'discoverReceiversAsync resolves control port 8080 even when SSDP LOCATION was 60006');
+    is($disc_list->[0]{brand}, 'marantz', 'discoverReceiversAsync resolves brand marantz');
+    is($disc_list->[0]{goform_verified}, 1, 'discoverReceiversAsync marks receiver goform_verified');
+
+    # M-SEARCH wire format CRLF verification
+    my $msearch = Plugins::MarantzHTTP::Plugin::_buildSsdpSearchRequest('urn:schemas-denon-com:device:ACT-Denon:1', 2);
+    ok($msearch =~ /\r\n\r\n\z/, '_buildSsdpSearchRequest ends with strict CRLFCRLF');
+    my $msearch_no_crlf = $msearch;
+    $msearch_no_crlf =~ s/\r\n//g;
+    ok($msearch_no_crlf !~ /[\r\n]/, '_buildSsdpSearchRequest contains zero bare LF or CR characters');
+    ok($msearch =~ /^M-SEARCH \* HTTP\/1\.1\r\nHOST: 239\.255\.255\.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: urn:schemas-denon-com:device:ACT-Denon:1\r\n\r\n\z/,
+        '_buildSsdpSearchRequest produces valid SSDP request bytes');
+
+    # XML entity decoding & expanded non-AVR filter
+    my $dm_desc = Plugins::MarantzHTTP::Plugin::parseUpnpDeviceDescriptionXml(
+        '<root><device><manufacturer>D&amp;M Holdings</manufacturer><modelName>AVR-X3800H</modelName></device></root>'
+    );
+    is($dm_desc->{manufacturer}, 'D&M Holdings', 'parseUpnpDeviceDescriptionXml decodes &amp; in manufacturer');
+    is(Plugins::MarantzHTTP::Plugin::isDenonMarantzCandidate($dm_desc), 1, 'isDenonMarantzCandidate accepts D&M Holdings');
+    is(Plugins::MarantzHTTP::Plugin::_isClearlyOtherManufacturer({ manufacturer => 'Synology Inc.', model_name => 'DS920+' }), 1,
+        '_isClearlyOtherManufacturer filters Synology NAS');
+
+    # Multi-subnet target derivation (VLAN hint, player IPs, Docker bridge deprioritization)
+    my $targets = Plugins::MarantzHTTP::Plugin::_collectDiscoveryTargets({
+        ip_hints   => ['192.168.20.93', '127.0.0.1'],
+        saved_ips  => ['192.168.20.93'],
+        player_ips => ['192.168.10.40'],
+        client_ip  => '192.168.1.50',
+        server_ips => ['172.17.0.2', '192.168.1.10'],
+        max_subnets => 3,
+    });
+    is(join(',', @{ $targets->{direct_ips} }), '192.168.20.93', '_collectDiscoveryTargets keeps valid direct IP and skips loopback');
+    is(join(',', @{ $targets->{subnets} }), '192.168.20,192.168.10,192.168.1',
+        '_collectDiscoveryTargets prioritizes VLAN hint and player subnet before Docker bridge');
+
+    my $docker_targets = Plugins::MarantzHTTP::Plugin::_collectDiscoveryTargets({
+        client_ip  => '192.168.20.15',
+        server_ips => ['172.17.0.2', '127.0.0.1', '169.254.1.2'],
+    });
+    is(join(',', @{ $docker_targets->{subnets} }), '192.168.20,172.17.0',
+        '_collectDiscoveryTargets puts browser client LAN subnet ahead of Docker 172.17.0.x');
+
+    # Subnet HTTP fallback path when SSDP returns 0 packets
+    @Slim::Networking::SimpleAsyncHTTP::MOCK_HTTP_RESPONSES = (
+        { ok => 0, err => '404 Not Found' },
+        { ok => 1, body => '<item><ZonePower><value>STANDBY</value></ZonePower><ModelName><value>AVR-X3800H</value></ModelName><BrandCode><value>0</value></BrandCode></item>' },
+    );
+    my ($sub_list, $sub_meta);
+    Plugins::MarantzHTTP::Plugin::discoverReceiversAsync(sub {
+        ($sub_list, $sub_meta) = @_;
+    }, {
+        mock_packets      => [],
+        ip_hint           => '192.168.20.93',
+        mock_subnet_hosts => [{ ip => '192.168.20.93', port => '8080' }],
+    });
+    is(scalar(@$sub_list), 1, 'discoverReceiversAsync falls back to subnet HTTP probe when SSDP gets 0 packets');
+    is($sub_list->[0]{ip}, '192.168.20.93', 'Subnet fallback finds cross-VLAN 192.168.20.93 via full XML fallback');
+    is($sub_list->[0]{brand}, 'denon', 'Subnet fallback identifies Denon brand from BrandCode 0');
+    is($sub_meta->{method}, 'subnet', 'Subnet fallback reports method=subnet');
+}
+
+# --------------------------------------------------------------------------
+# 17. Hidden Source Filtering & Extended Control Snapshot State
+# --------------------------------------------------------------------------
+{
+    Plugins::MarantzHTTP::Plugin::shutdownPlugin();
+    %MOCK_PREFS = (ip => '192.168.1.100', port => '8080', hidden_sources => 'DVD; AUX1; PHONO');
+    my $hmap = Plugins::MarantzHTTP::Plugin::parseHiddenSourceKeys('DVD; AUX1; SAT/CBL');
+    is($hmap->{DVD}, 'DVD', 'parseHiddenSourceKeys normalizes DVD');
+    is($hmap->{SATCBL}, 'CBL/SAT', 'parseHiddenSourceKeys canonicalizes SAT/CBL');
+
+    is(Plugins::MarantzHTTP::Plugin::isSourceHiddenForReceiver(1, 'SIDVD'), 1,
+        'isSourceHiddenForReceiver matches SIDVD against DVD');
+    is(Plugins::MarantzHTTP::Plugin::isSourceHiddenForReceiver(1, 'SIAUX1'), 1,
+        'isSourceHiddenForReceiver matches SIAUX1 against AUX1');
+    is(Plugins::MarantzHTTP::Plugin::isSourceHiddenForReceiver(1, 'SITV'), 0,
+        'isSourceHiddenForReceiver keeps visible SITV');
+
+    my $raw_list = [
+        { value => 'SISAT/CBL', name => 'CBL/SAT' },
+        { value => 'SIDVD',     name => 'DVD' },
+        { value => 'SIAUX1',    name => 'AUX 1' },
+        { value => 'SITV',      name => 'TV Audio' },
+    ];
+    my $vis = Plugins::MarantzHTTP::Plugin::filterVisibleSources(1, $raw_list, '');
+    is(join(',', map { $_->{value} } @$vis), 'SISAT/CBL,SITV',
+        'filterVisibleSources strips hidden DVD and AUX1 sources');
+
+    my $vis_keep = Plugins::MarantzHTTP::Plugin::filterVisibleSources(1, $raw_list, 'SIDVD');
+    is(join(',', map { $_->{value} } @$vis_keep), 'SISAT/CBL,SIDVD,SITV',
+        'filterVisibleSources keeps currently configured source even when listed as hidden');
+
+    my $merged_hidden = Plugins::MarantzHTTP::Plugin::mergeHiddenSourceKeys('AUX2; DVD', [
+        { key => 'DVD',   norm => 'DVD',   deleted => 0 },
+        { key => 'PHONO', norm => 'PHONO', deleted => 1 },
+        { key => 'GAME',  norm => 'GAME',  deleted => 1 },
+    ]);
+    is($merged_hidden, 'AUX2; PHONO; GAME',
+        'mergeHiddenSourceKeys drops reactivated DVD, keeps manual AUX2, appends deleted PHONO and GAME');
+
+    # Telnet extended state updates for active button highlighting
+    Plugins::MarantzHTTP::Plugin::_handleTelnetLine(1, 'PSDYNVOL LIT');
+    Plugins::MarantzHTTP::Plugin::_handleTelnetLine(1, 'DIM DAR');
+    Plugins::MarantzHTTP::Plugin::_handleTelnetLine(1, 'ECOAUTO');
+    Plugins::MarantzHTTP::Plugin::_handleTelnetLine(1, 'SLP030');
+    Plugins::MarantzHTTP::Plugin::_handleTelnetLine(1, 'PSDIRAC 2');
+    Plugins::MarantzHTTP::Plugin::_handleTelnetLine(1, 'MSSMART1');
+
+    my $snap = Plugins::MarantzHTTP::Plugin::getControlSnapshot(1, 'MV');
+    is($snap->{dynvol},       'LIT',       'Telnet PSDYNVOL LIT updates snapshot dynvol');
+    is($snap->{dimmer},       'DAR',       'Telnet DIM DAR updates snapshot dimmer');
+    is($snap->{eco},          'AUTO',      'Telnet ECOAUTO updates snapshot eco');
+    is($snap->{sleep},        '30',        'Telnet SLP030 updates snapshot sleep');
+    is($snap->{room_preset},  'PSDIRAC 2', 'Telnet PSDIRAC 2 updates snapshot room_preset');
+    is($snap->{quick_select}, 'MSSMART1',  'Telnet MSSMART1 updates snapshot quick_select');
+    Plugins::MarantzHTTP::Plugin::_handleMarantzXmlResponse(
+        1,
+        '<item><ZonePower><value>ON</value></ZonePower><InputFuncList><value>TV</value><value>DVD</value><value>AUX1</value><value>PHONO</value></InputFuncList><RenameSource><value>OLED</value><value>DVD</value><value>AUX1</value><value>PHONO</value></RenameSource><SourceDelete><value>USE</value><value>DEL</value><value>DEL</value><value>USE</value></SourceDelete></item>',
+        'MV'
+    );
+    is($MOCK_PREFS{hidden_sources}, 'DVD; AUX1',
+        '_handleMarantzXmlResponse auto-syncs SourceDelete DEL entries into hidden_sources pref');
 }
 
 print "1..$test_num\n";

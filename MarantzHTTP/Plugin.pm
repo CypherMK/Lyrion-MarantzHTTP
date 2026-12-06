@@ -8,7 +8,7 @@ use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 
-our $VERSION = '2.5.1';
+our $VERSION = '2.6.0';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -27,6 +27,7 @@ my %RECEIVER_DEFAULTS = (
     telnet_enabled        => 0,
     telnet_port           => 23,
     custom_names          => '',
+    hidden_sources        => '',
     receiver_brand        => 'auto',
     room_eq_type          => 'auto',
 );
@@ -119,7 +120,7 @@ sub _allChangePrefKeys {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @keys, 'r2_enabled' if $rec == 2;
-        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names receiver_brand room_eq_type ip port);
+        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names hidden_sources receiver_brand room_eq_type ip port);
         for my $zone (@ZONES) {
             my @props = qw(
                 mac power_on source quick_select startup_delay
@@ -157,6 +158,12 @@ my %receiver_source_state;    # last reported source (e.g. 'SAT/CBL')
 my %receiver_surround_state;  # last reported surround mode (e.g. 'STEREO')
 my %receiver_volume_state;    # last reported volume (0..98)
 my %receiver_mute_state;      # last reported mute (0 or 1)
+my %receiver_quick_select_state; # per "$rec:$zone": last activated Smart/Quick Select command
+my %receiver_room_preset_state;  # per $rec: active Dirac / Audyssey preset command
+my %receiver_dynvol_state;       # per $rec: 'OFF' | 'LIT' | 'MED' | 'HEV'
+my %receiver_sleep_state;        # per "$rec:$zone": 'off' or minutes string ('15', '30', etc.)
+my %receiver_dimmer_state;       # per $rec: 'BRI' | 'DIM' | 'DAR' | 'OFF'
+my %receiver_eco_state;          # per $rec: 'AUTO' | 'ON' | 'OFF' 
 my %http_poll_in_flight;      # per "$rec:$zone" in-flight HTTP poll guard
 my %receiver_model_state;     # per rec: detected ModelName / FriendlyName
 my %receiver_brand_detected;  # per rec: 'marantz' or 'denon'
@@ -464,6 +471,7 @@ sub initPlugin {
             Slim::Web::Pages->addPageFunction("$prefix/playlists.json",   \&Plugins::MarantzHTTP::Settings::getPlaylistsAjax);
             Slim::Web::Pages->addPageFunction("$prefix/detect.json",      \&Plugins::MarantzHTTP::Settings::detectReceiverAjax);
             Slim::Web::Pages->addPageFunction("$prefix/customnames.json", \&Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax);
+            Slim::Web::Pages->addPageFunction("$prefix/discover.json",    \&Plugins::MarantzHTTP::Settings::discoverReceiversAjax);
         }
     };
 
@@ -1901,6 +1909,955 @@ sub getDetectedReceiverModel {
     return $receiver_model_state{$rec} || '';
 }
 
+# --------------------------------------------------------------------------
+# SSDP / UPnP Network Auto-Discovery for Denon & Marantz AVRs (with Subnet Fallback)
+# --------------------------------------------------------------------------
+our $SSDP_TEST_DISCOVERY_FN;
+
+sub _buildSsdpSearchRequest {
+    my ($st, $mx) = @_;
+    $st ||= 'upnp:rootdevice';
+    $mx = int($mx || 2);
+    $mx = 1 if $mx < 1;
+    $mx = 3 if $mx > 3;
+    return join("\r\n",
+        'M-SEARCH * HTTP/1.1',
+        'HOST: 239.255.255.250:1900',
+        'MAN: "ssdp:discover"',
+        "MX: $mx",
+        "ST: $st",
+        '', ''
+    );
+}
+
+sub _decodeBasicXmlEntities {
+    my $s = shift;
+    return '' unless defined $s;
+    $s =~ s/&amp;/&/gi;
+    $s =~ s/&lt;/</gi;
+    $s =~ s/&gt;/>/gi;
+    $s =~ s/&quot;/"/gi;
+    $s =~ s/&apos;/'/gi;
+    return $s;
+}
+
+sub parseSsdpResponse {
+    my ($raw, $peer_ip) = @_;
+    return undef unless defined $raw && $raw ne '';
+
+    my %headers;
+    for my $line (split /\r?\n/, $raw) {
+        if ($line =~ /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/) {
+            my ($k, $v) = (lc($1), $2);
+            $v =~ s/^\s+|\s+$//g;
+            $headers{$k} = $v unless exists $headers{$k};
+        }
+    }
+
+    my $location = $headers{location} || '';
+    my $ip       = $peer_ip || '';
+    my $ssdp_port = '';
+
+    if ($location =~ m{^https?://\[?([^\]/:]+)\]?(?::(\d+))?(?:/|$)}i) {
+        my ($host, $lport) = ($1, $2);
+        $ip = $host if $host && (!$ip || $host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/);
+        $ssdp_port = $lport if defined $lport && $lport ne '';
+    }
+
+    $ip =~ s/^\s+|\s+$//g;
+    return undef unless $ip && $ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+    return undef unless $location || $headers{usn} || $headers{server} || $headers{st} || $headers{nt};
+
+    return {
+        ip        => $ip,
+        ssdp_port => $ssdp_port,
+        location  => $location,
+        server    => $headers{server} || '',
+        st        => $headers{st} || $headers{nt} || '',
+        usn       => $headers{usn} || '',
+    };
+}
+
+sub parseUpnpDeviceDescriptionXml {
+    my $xml = shift;
+    return {} unless defined $xml && $xml ne '';
+
+    my $friendly     = _decodeBasicXmlEntities(_extractXmlTagValue($xml, 'friendlyName') || '');
+    my $manufacturer = _decodeBasicXmlEntities(_extractXmlTagValue($xml, 'manufacturer') || '');
+    my $model_name   = _decodeBasicXmlEntities(_extractXmlTagValue($xml, 'modelName')    || '');
+    my $model_num    = _decodeBasicXmlEntities(_extractXmlTagValue($xml, 'modelNumber')  || '');
+    my $serial       = _decodeBasicXmlEntities(_extractXmlTagValue($xml, 'serialNumber') || '');
+    my $udn          = _decodeBasicXmlEntities(_extractXmlTagValue($xml, 'UDN')          || '');
+
+    my $brand = detectBrandFromText(join(' ', grep { $_ ne '' } ($manufacturer, $model_name, $model_num, $friendly)));
+    return {
+        friendly_name => $friendly,
+        manufacturer  => $manufacturer,
+        model_name    => $model_name,
+        model_number  => $model_num,
+        serial        => $serial,
+        udn           => $udn,
+        brand         => $brand,
+    };
+}
+
+sub isDenonMarantzCandidate {
+    my $meta = shift;
+    return 0 unless $meta && ref($meta) eq 'HASH';
+    return 1 if $meta->{goform_verified};
+
+    my $brand = lc($meta->{brand} || '');
+    return 1 if $brand eq 'marantz' || $brand eq 'denon';
+
+    my $combined = _decodeBasicXmlEntities(join(' ', grep { defined $_ && $_ ne '' } (
+        $meta->{manufacturer}, $meta->{model_name}, $meta->{model_number},
+        $meta->{friendly_name}, $meta->{model}, $meta->{server}, $meta->{location},
+        $meta->{st}, $meta->{usn},
+    )));
+    return 1 if detectBrandFromText($combined);
+    return 1 if $combined =~ /(?:sound\s*united|d\s*&\s*m|dm\s*holdings|heos|aios_device|act-denon)/i;
+    return 0;
+}
+
+sub _isClearlyOtherManufacturer {
+    my $meta = shift;
+    return 0 unless $meta && ref($meta) eq 'HASH';
+    return 0 if isDenonMarantzCandidate($meta);
+    my $text = lc(_decodeBasicXmlEntities(join(' ', grep { defined $_ && $_ ne '' } (
+        $meta->{manufacturer}, $meta->{model_name}, $meta->{friendly_name}, $meta->{server}
+    ))));
+    return 0 unless $text ne '';
+    return 1 if $text =~ /(?:sonos|samsung|lg\s*electronics|sony|apple|google|chromecast|amazon|synology|qnap|tp-?link|netgear|asus|avm|fritz|ubiquiti|unifi|mikrotik|linksys|d-?link|belkin|philips|hue|ikea|shelly|espressif|roku|bose|yamaha|onkyo|pioneer|logitech|hewlett-?packard|\bhp\b|epson|brother|canon|plex|emby|jellyfin|kodi|home\s*assistant|lyrion|squeezebox)/i;
+    return 0;
+}
+
+sub _inferControlRoomEqFromMeta {
+    my ($xml, $model, $brand) = @_;
+    $xml ||= '';
+    my $has_dirac    = ($xml =~ /<Dirac(?:Live|Slot)?\b[^>]*>(?:<value>)?\s*(1|2|3|SLOT\s*[123]|ON)\b/i) ? 1 : 0;
+    my $has_audyssey = ($xml =~ /<(?:MultEQ|Audyssey)\b[^>]*>(?:<value>)?\s*(AUDYSSEY|FLAT|BYP\.?LR|REFERENCE|ON)\b/i) ? 1 : 0;
+    return 'both'     if $has_dirac && $has_audyssey;
+    return 'dirac'    if $has_dirac;
+    return 'audyssey' if $has_audyssey;
+    return 'both';
+}
+
+sub _isUsableLanIpv4 {
+    my $ip = shift;
+    return 0 unless defined $ip && $ip =~ /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+    my ($a, $b, $c, $d) = ($1, $2, $3, $4);
+    return 0 if $a > 255 || $b > 255 || $c > 255 || $d > 255;
+    return 0 if $a == 0 || $a == 127 || $a >= 224;
+    return 0 if $a == 169 && $b == 254;
+    return 1;
+}
+
+sub _extractSubnet24 {
+    my $ip = shift;
+    return '' unless _isUsableLanIpv4($ip);
+    if ($ip =~ /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/) {
+        return $1;
+    }
+    return '';
+}
+
+sub _isDockerBridgeSubnet {
+    my $sub24 = shift || '';
+    return ($sub24 =~ /^172\.(?:1[7-9]|2\d|3[01])\./) ? 1 : 0;
+}
+
+sub _collectDiscoveryTargets {
+    my $opts = shift || {};
+    my $max_subnets = defined($opts->{max_subnets}) ? int($opts->{max_subnets}) : 2;
+    $max_subnets = 1 if $max_subnets < 1;
+    $max_subnets = 4 if $max_subnets > 4;
+
+    my (%seen_direct, @direct_ips);
+    my $add_direct = sub {
+        my $ip = shift;
+        return unless defined $ip;
+        $ip =~ s/^\s+|\s+$//g;
+        return unless _isUsableLanIpv4($ip);
+        return if $seen_direct{$ip}++;
+        push @direct_ips, $ip;
+    };
+
+    for my $list ($opts->{ip_hints}, $opts->{saved_ips}) {
+        next unless $list && ref($list) eq 'ARRAY';
+        $add_direct->($_) for @$list;
+    }
+
+    my (%seen_sub, @subnets);
+    my $add_sub_ip = sub {
+        my $ip = shift;
+        my $sub24 = _extractSubnet24($ip);
+        return unless $sub24 ne '';
+        return if $seen_sub{$sub24}++;
+        push @subnets, $sub24;
+    };
+
+    for my $ip (@direct_ips) {
+        $add_sub_ip->($ip);
+    }
+    if ($opts->{player_ips} && ref($opts->{player_ips}) eq 'ARRAY') {
+        $add_sub_ip->($_) for @{ $opts->{player_ips} };
+    }
+    $add_sub_ip->($opts->{client_ip}) if $opts->{client_ip};
+
+    if ($opts->{server_ips} && ref($opts->{server_ips}) eq 'ARRAY') {
+        my @non_docker = grep { !_isDockerBridgeSubnet(_extractSubnet24($_)) } @{ $opts->{server_ips} };
+        my @docker     = grep {  _isDockerBridgeSubnet(_extractSubnet24($_)) } @{ $opts->{server_ips} };
+        $add_sub_ip->($_) for (@non_docker, @docker);
+    }
+
+    splice(@subnets, $max_subnets) if scalar(@subnets) > $max_subnets;
+
+    return {
+        direct_ips => \@direct_ips,
+        subnets    => \@subnets,
+    };
+}
+
+sub _getLocalLanIpv4Addresses {
+    my (%seen, @ips);
+    my $add = sub {
+        my $ip = shift;
+        return unless _isUsableLanIpv4($ip);
+        return if $seen{$ip}++;
+        push @ips, $ip;
+    };
+
+    eval {
+        require Slim::Utils::Network;
+        if (Slim::Utils::Network->can('serverAddr')) {
+            $add->(Slim::Utils::Network::serverAddr());
+        }
+    };
+
+    # Instant routing-table local IP lookup (no packet sent)
+    eval {
+        require IO::Socket::INET;
+        my $udp = IO::Socket::INET->new(Proto => 'udp', PeerAddr => '1.1.1.1', PeerPort => 80);
+        if ($udp) {
+            $add->($udp->sockhost());
+            close($udp);
+        }
+    };
+
+    # Pure-file Linux /proc/net/fib_trie local interface scan (zero fork overhead)
+    if (-r '/proc/net/fib_trie') {
+        eval {
+            open(my $fh, '<', '/proc/net/fib_trie') or die;
+            my $prev_ip = '';
+            while (my $line = <$fh>) {
+                if ($line =~ /\|\-\-\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\s*$/) {
+                    $prev_ip = $1;
+                } elsif ($line =~ /\/32\s+host\s+LOCAL/ && $prev_ip) {
+                    $add->($prev_ip);
+                    $prev_ip = '';
+                }
+            }
+            close($fh);
+        };
+    }
+
+    return \@ips;
+}
+
+sub buildSsdpDiscoveryList {
+    my $items = shift || [];
+    my %by_ip;
+
+    for my $item (@$items) {
+        next unless $item && ref($item) eq 'HASH';
+        my $ip = $item->{ip} || '';
+        next unless $ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+        next unless isDenonMarantzCandidate($item);
+
+        my $port = $item->{control_port} || '';
+        if (!$port) {
+            $port = ($item->{ssdp_port} && $item->{ssdp_port} eq '80') ? '80' : '8080';
+        }
+
+        my $brand = lc($item->{brand} || '');
+        if (!$brand || $brand eq 'unknown') {
+            $brand = detectBrandFromText(join(' ', grep { defined $_ } (
+                $item->{manufacturer}, $item->{model}, $item->{model_name}, $item->{friendly_name}
+            ))) || '';
+        }
+
+        my $model = $item->{model} || $item->{model_name} || $item->{friendly_name} || '';
+        $model =~ s/^\s+|\s+$//g;
+        if (!$model) {
+            $model = ($brand eq 'marantz') ? 'Marantz AVR' : ($brand eq 'denon' ? 'Denon AVR' : 'Marantz / Denon AVR');
+        }
+
+        my $friendly = $item->{friendly_name} || '';
+        $friendly =~ s/^\s+|\s+$//g;
+        my $title = $model;
+        if ($friendly && lc($friendly) ne lc($model) && index(lc($friendly), lc($model)) == -1) {
+            $title = "$friendly ($model)";
+        }
+
+        my $entry = {
+            ip              => $ip,
+            port            => "$port",
+            brand           => $brand,
+            model           => $model,
+            friendly_name   => $friendly,
+            manufacturer    => $item->{manufacturer} || '',
+            power           => $item->{power} || 'UNKNOWN',
+            room_eq         => $item->{room_eq} || 'both',
+            goform_verified => $item->{goform_verified} ? 1 : 0,
+            location        => $item->{location} || '',
+            label           => "$title - $ip:$port",
+        };
+
+        my $prev = $by_ip{$ip};
+        if (!$prev) {
+            $by_ip{$ip} = $entry;
+        } else {
+            my $prev_score = ($prev->{goform_verified} ? 10 : 0) + ($prev->{brand} ? 2 : 0) + ($prev->{friendly_name} ? 1 : 0);
+            my $new_score  = ($entry->{goform_verified} ? 10 : 0) + ($entry->{brand} ? 2 : 0) + ($entry->{friendly_name} ? 1 : 0);
+            $by_ip{$ip} = $entry if $new_score > $prev_score;
+        }
+    }
+
+    my @out = sort {
+        ($b->{goform_verified} <=> $a->{goform_verified})
+        || (lc($a->{brand} || 'z') cmp lc($b->{brand} || 'z'))
+        || (lc($a->{model} || '') cmp lc($b->{model} || ''))
+        || ($a->{ip} cmp $b->{ip})
+    } values %by_ip;
+
+    return \@out;
+}
+
+sub _probeSsdpCandidateAsync {
+    my ($cand, $cb) = @_;
+    my $ip = $cand->{ip};
+    my %meta = (%$cand);
+    my $done = 0;
+
+    my $finish_probe = sub {
+        return if $done;
+        $done = 1;
+        $cb->(\%meta) if ref($cb) eq 'CODE';
+    };
+
+    my $handle_goform_xml = sub {
+        my ($p, $xml, $on_fail) = @_;
+        if ($xml && ($xml =~ /<(?:ZonePower|Power|MasterVolume|InputFuncSelect|ModelName|BrandCode|FriendlyName)\b/i)) {
+            $meta{goform_verified} = 1;
+            $meta{control_port}    = "$p";
+
+            my $pwr = _extractFirstXmlTag($xml, qw(ZonePower zonePower Power));
+            $meta{power} = uc($pwr) if defined $pwr && $pwr ne '';
+
+            my $mname = _extractFirstXmlTag($xml, qw(ModelName ManualModelName DeviceModel FriendlyName));
+            if (defined $mname && $mname ne '') {
+                $mname =~ s/^\s+|\s+$//g;
+                $meta{model} = $mname;
+            }
+            my $fname = _extractXmlTagValue($xml, 'FriendlyName');
+            $meta{friendly_name} = $fname if defined $fname && $fname ne '';
+
+            my $bc = _extractXmlTagValue($xml, 'BrandCode');
+            if (defined $bc && $bc =~ /^\s*(\d+)\s*$/) {
+                $meta{brand} = (int($1) == 0) ? 'denon' : (int($1) == 1 ? 'marantz' : ($meta{brand} || ''));
+            }
+            $meta{brand} ||= detectBrandFromText(join(' ', grep { defined $_ } ($meta{manufacturer}, $meta{model}, $meta{friendly_name})));
+            $meta{room_eq} = _inferControlRoomEqFromMeta($xml, $meta{model}, $meta{brand});
+
+            if (!$meta{brand} || !$meta{model}) {
+                eval {
+                    require Slim::Networking::SimpleAsyncHTTP;
+                    my $di_url = "http://$ip:$p/goform/Deviceinfo.xml";
+                    my $di_http = Slim::Networking::SimpleAsyncHTTP->new(
+                        sub {
+                            my $dres = shift;
+                            my $dc = eval { $dres->content() } || eval { $dres->result() } || '';
+                            if ($dc) {
+                                my $dm = _extractFirstXmlTag($dc, qw(ModelName ManualModelName DeviceModel FriendlyName));
+                                $meta{model} ||= $dm if defined $dm && $dm ne '';
+                                my $dbc = _extractXmlTagValue($dc, 'BrandCode');
+                                if (!$meta{brand} && defined $dbc && $dbc =~ /^\s*(\d+)\s*$/) {
+                                    $meta{brand} = (int($1) == 0) ? 'denon' : (int($1) == 1 ? 'marantz' : '');
+                                }
+                                $meta{brand} ||= detectBrandFromText(join(' ', grep { defined $_ } ($meta{manufacturer}, $meta{model}, $meta{friendly_name}, $dc)));
+                            }
+                            $finish_probe->();
+                        },
+                        sub { $finish_probe->(); },
+                        { timeout => 1.2 }
+                    );
+                    $di_http->get($di_url);
+                };
+                $finish_probe->() if $@;
+            } else {
+                $finish_probe->();
+            }
+            return 1;
+        }
+        $on_fail->() if ref($on_fail) eq 'CODE';
+        return 0;
+    };
+
+    my $probe_goform = sub {
+        return $finish_probe->() if _isClearlyOtherManufacturer(\%meta);
+
+        my @ports = $meta{direct_port}
+            ? ("$meta{direct_port}")
+            : (($meta{ssdp_port} && $meta{ssdp_port} eq '80') ? ('80', '8080') : ('8080', '80'));
+
+        my $remaining_ports = scalar(@ports);
+        my $port_done = sub {
+            $remaining_ports--;
+            $finish_probe->() if $remaining_ports <= 0 && !$done;
+        };
+
+        for my $p (@ports) {
+            my $status_url = "http://$ip:$p/goform/formMainZone_MainZoneXmlStatusLite.xml";
+            my $try_full_xml = sub {
+                return if $done;
+                if ($meta{direct_port} || isDenonMarantzCandidate(\%meta)) {
+                    my $full_url = "http://$ip:$p/goform/formMainZone_MainZoneXmlStatus.xml";
+                    eval {
+                        require Slim::Networking::SimpleAsyncHTTP;
+                        my $http2 = Slim::Networking::SimpleAsyncHTTP->new(
+                            sub {
+                                return if $done;
+                                my $res2 = shift;
+                                my $xml2 = eval { $res2->content() } || eval { $res2->result() } || '';
+                                $handle_goform_xml->($p, $xml2, $port_done);
+                            },
+                            sub { $port_done->(); },
+                            { timeout => 1.2 }
+                        );
+                        $http2->get($full_url);
+                    };
+                    $port_done->() if $@;
+                } else {
+                    $port_done->();
+                }
+            };
+
+            eval {
+                require Slim::Networking::SimpleAsyncHTTP;
+                my $http = Slim::Networking::SimpleAsyncHTTP->new(
+                    sub {
+                        return if $done;
+                        my $res = shift;
+                        my $xml = eval { $res->content() } || eval { $res->result() } || '';
+                        $handle_goform_xml->($p, $xml, $try_full_xml);
+                    },
+                    sub { $try_full_xml->(); },
+                    { timeout => 1.5 }
+                );
+                $http->get($status_url);
+            };
+            $port_done->() if $@;
+        }
+    };
+
+    my @locs = grep { defined $_ && $_ =~ m{^https?://}i } @{ $cand->{locations} || ($cand->{location} ? [$cand->{location}] : []) };
+    splice(@locs, 2) if scalar(@locs) > 2;
+    if (!@locs) {
+        return $probe_goform->();
+    }
+
+    my $try_loc;
+    $try_loc = sub {
+        my $idx = shift;
+        if ($idx > $#locs) {
+            return $probe_goform->();
+        }
+        my $loc_url = $locs[$idx];
+        eval {
+            require Slim::Networking::SimpleAsyncHTTP;
+            my $http = Slim::Networking::SimpleAsyncHTTP->new(
+                sub {
+                    my $res = shift;
+                    my $xml = eval { $res->content() } || eval { $res->result() } || '';
+                    my $desc = parseUpnpDeviceDescriptionXml($xml);
+                    $meta{manufacturer}  ||= $desc->{manufacturer}  if $desc->{manufacturer};
+                    $meta{model_name}    ||= $desc->{model_name}    if $desc->{model_name};
+                    $meta{model_number}  ||= $desc->{model_number}  if $desc->{model_number};
+                    $meta{friendly_name} ||= $desc->{friendly_name} if $desc->{friendly_name};
+                    $meta{brand}         ||= $desc->{brand}         if $desc->{brand};
+                    $meta{model}         ||= ($desc->{model_name} || $desc->{friendly_name}) if ($desc->{model_name} || $desc->{friendly_name});
+                    if ($meta{manufacturer} || $meta{model_name}) {
+                        $probe_goform->();
+                    } else {
+                        $try_loc->($idx + 1);
+                    }
+                },
+                sub { $try_loc->($idx + 1); },
+                { timeout => 1.2 }
+            );
+            $http->get($loc_url);
+        };
+        if ($@) {
+            $try_loc->($idx + 1);
+        }
+    };
+    $try_loc->(0);
+}
+
+sub _probeCandidateMapAsync {
+    my ($candidates_by_ip, $cb, $guard_secs) = @_;
+    $guard_secs ||= 3.5;
+
+    my @ips = sort keys %$candidates_by_ip;
+    splice(@ips, 20) if scalar(@ips) > 20;
+    if (!@ips) {
+        return $cb->([], 0);
+    }
+
+    my @enriched;
+    my %seen_done;
+    my $remaining = scalar(@ips);
+    my $done_all  = 0;
+    my $guard_timer;
+
+    my $finalize = sub {
+        return if $done_all;
+        $done_all = 1;
+        if ($guard_timer) {
+            require Slim::Utils::Timers;
+            eval { Slim::Utils::Timers::killTimers(undef, $guard_timer); };
+        }
+        # Preserve any SSDP-identified Denon/Marantz candidate if HTTP probe didn't beat guard timer
+        for my $ip (@ips) {
+            next if $seen_done{$ip};
+            my $c = $candidates_by_ip->{$ip};
+            push @enriched, $c if $c && isDenonMarantzCandidate($c);
+        }
+        my $list = buildSsdpDiscoveryList(\@enriched);
+        $cb->($list, scalar(@ips));
+    };
+
+    $guard_timer = sub { $finalize->(); };
+    eval {
+        require Slim::Utils::Timers;
+        Slim::Utils::Timers::setTimer(undef, _hiresTime() + $guard_secs, $guard_timer);
+    };
+
+    for my $ip (@ips) {
+        _probeSsdpCandidateAsync($candidates_by_ip->{$ip}, sub {
+            my $res = shift;
+            $seen_done{$ip} = 1;
+            push @enriched, $res if $res;
+            $remaining--;
+            $finalize->() if $remaining <= 0;
+        });
+    }
+}
+
+sub _scanSubnetsForAvrAsync {
+    my ($subnets, $cb, $opts) = @_;
+    $opts ||= {};
+    $subnets ||= [];
+
+    if ($opts->{mock_subnet_hosts} && ref($opts->{mock_subnet_hosts}) eq 'ARRAY') {
+        my %cands;
+        for my $h (@{ $opts->{mock_subnet_hosts} }) {
+            next unless $h && ref($h) eq 'HASH' && $h->{ip};
+            $cands{$h->{ip}} = {
+                ip          => $h->{ip},
+                ssdp_port   => ($h->{port} || '8080'),
+                direct_port => ($h->{port} || '8080'),
+                locations   => [],
+            };
+        }
+        return _probeCandidateMapAsync(\%cands, sub {
+            my ($list, $scanned) = @_;
+            $cb->($list, $scanned);
+        }, 3.0);
+    }
+
+    unless (@$subnets) {
+        return $cb->([], 0);
+    }
+
+    my %skip_local = map { $_ => 1 } @{ _getLocalLanIpv4Addresses() };
+    my @targets;
+    for my $sub24 (@$subnets) {
+        next unless $sub24 && $sub24 =~ /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+        for my $host (1 .. 254) {
+            my $ip = "$sub24.$host";
+            next if $skip_local{$ip};
+            push @targets, [$ip, '8080'];
+            push @targets, [$ip, '80'];
+        }
+    }
+
+    my $total_scanned = scalar(@targets);
+    unless (@targets) {
+        return $cb->([], 0);
+    }
+
+    my %open_ports_by_ip;
+    my $wave_size    = 84;
+    my $wave_timeout = 0.28;
+    my $cursor       = 0;
+
+    my $finish_tcp_scan = sub {
+        my %cands;
+        for my $ip (sort keys %open_ports_by_ip) {
+            my $ports = $open_ports_by_ip{$ip};
+            my $best_port = $ports->{8080} ? '8080' : '80';
+            $cands{$ip} = {
+                ip          => $ip,
+                ssdp_port   => $best_port,
+                locations   => [],
+                ($ports->{8080} && !$ports->{80} ? (direct_port => '8080') : ()),
+                ($ports->{80} && !$ports->{8080} ? (direct_port => '80')   : ()),
+            };
+        }
+        if (!%cands) {
+            return $cb->([], $total_scanned);
+        }
+        _probeCandidateMapAsync(\%cands, sub {
+            my ($list) = @_;
+            $cb->($list, $total_scanned);
+        }, 3.5);
+    };
+
+    my $run_wave;
+    $run_wave = sub {
+        if ($cursor > $#targets) {
+            return $finish_tcp_scan->();
+        }
+
+        my $end = $cursor + $wave_size - 1;
+        $end = $#targets if $end > $#targets;
+        my @batch = @targets[$cursor .. $end];
+        $cursor = $end + 1;
+
+        my @sockets;
+        my %done_sock;
+        my $pending    = 0;
+        my $wave_done  = 0;
+        my $wave_timer;
+
+        my $complete_wave = sub {
+            return if $wave_done;
+            $wave_done = 1;
+            if ($wave_timer) {
+                require Slim::Utils::Timers;
+                eval { Slim::Utils::Timers::killTimers(undef, $wave_timer); };
+            }
+            for my $rec (@sockets) {
+                my $s = $rec->{sock};
+                next unless $s;
+                eval {
+                    require Slim::Networking::Select;
+                    Slim::Networking::Select::removeWrite($s);
+                    Slim::Networking::Select::removeError($s);
+                };
+                eval { close($s); };
+            }
+            @sockets = ();
+            $run_wave->();
+        };
+
+        eval {
+            require IO::Socket::INET;
+            require Fcntl;
+            require Socket;
+            require Slim::Networking::Select;
+            require Slim::Utils::Timers;
+
+            for my $pair (@batch) {
+                my ($ip, $port) = @$pair;
+                my $sock = IO::Socket::INET->new(
+                    PeerAddr => $ip,
+                    PeerPort => $port,
+                    Proto    => 'tcp',
+                    Blocking => 0,
+                );
+                next unless $sock;
+                my $flags = fcntl($sock, Fcntl::F_GETFL(), 0);
+                fcntl($sock, Fcntl::F_SETFL(), $flags | Fcntl::O_NONBLOCK()) if defined $flags;
+
+                my $sid = "$sock";
+                $pending++;
+                push @sockets, { sock => $sock, id => $sid };
+
+                my $on_sock = sub {
+                    return if $wave_done || $done_sock{$sid}++;
+                    eval {
+                        Slim::Networking::Select::removeWrite($sock);
+                        Slim::Networking::Select::removeError($sock);
+                    };
+                    my $err = 1;
+                    eval {
+                        my $packed = getsockopt($sock, Socket::SOL_SOCKET(), Socket::SO_ERROR());
+                        $err = unpack('i', $packed) if defined $packed && length($packed) >= 4;
+                    };
+                    eval { close($sock); };
+                    $open_ports_by_ip{$ip}{$port} = 1 if $err == 0;
+                    $pending--;
+                    $complete_wave->() if $pending <= 0;
+                };
+
+                Slim::Networking::Select::addWrite($sock, $on_sock);
+                Slim::Networking::Select::addError($sock, $on_sock);
+            }
+
+            if ($pending <= 0) {
+                $complete_wave->();
+            } else {
+                $wave_timer = sub { $complete_wave->(); };
+                Slim::Utils::Timers::setTimer(undef, _hiresTime() + $wave_timeout, $wave_timer);
+            }
+        };
+        if ($@) {
+            $complete_wave->();
+        }
+    };
+
+    $run_wave->();
+}
+
+sub discoverReceiversAsync {
+    my ($cb, $opts) = @_;
+    return unless ref($cb) eq 'CODE';
+    $opts ||= {};
+
+    if (ref($SSDP_TEST_DISCOVERY_FN) eq 'CODE') {
+        return $SSDP_TEST_DISCOVERY_FN->($cb, $opts);
+    }
+
+    my $timeout = defined($opts->{timeout}) ? (0 + $opts->{timeout}) : 1.6;
+    $timeout = 0.4 if $timeout < 0.4;
+    $timeout = 4.0 if $timeout > 4.0;
+
+    my @saved_ips = grep { defined $_ && $_ ne '' } (
+        eval { $prefs->get('ip') },
+        eval { $prefs->get('r2_ip') },
+    );
+    my @player_ips;
+    eval {
+        require Slim::Player::Client;
+        for my $cl (Slim::Player::Client::clients()) {
+            my $cip = eval { $cl->ip() };
+            push @player_ips, $cip if $cip;
+        }
+    };
+    my $server_ips = ($opts->{mock_packets}) ? [] : _getLocalLanIpv4Addresses();
+
+    my $targets = _collectDiscoveryTargets({
+        ip_hints   => ($opts->{ip_hint} ? [$opts->{ip_hint}] : []),
+        saved_ips  => \@saved_ips,
+        player_ips => \@player_ips,
+        client_ip  => $opts->{client_ip},
+        server_ips => $server_ips,
+    });
+
+    my %candidates_by_ip;
+    my $raw_packets = 0;
+
+    my $collect_packet = sub {
+        my ($raw, $peer_ip) = @_;
+        $raw_packets++;
+        my $parsed = parseSsdpResponse($raw, $peer_ip);
+        return unless $parsed;
+        my $ip = $parsed->{ip};
+        my $entry = $candidates_by_ip{$ip};
+        if (!$entry) {
+            $candidates_by_ip{$ip} = {
+                %$parsed,
+                locations => ($parsed->{location} ? [$parsed->{location}] : []),
+            };
+        } else {
+            if ($parsed->{location} && !grep { $_ eq $parsed->{location} } @{ $entry->{locations} }) {
+                if ($parsed->{ssdp_port} && ($parsed->{ssdp_port} eq '8080' || $parsed->{ssdp_port} eq '80')) {
+                    unshift @{ $entry->{locations} }, $parsed->{location};
+                    $entry->{location}  = $parsed->{location};
+                    $entry->{ssdp_port} = $parsed->{ssdp_port};
+                } else {
+                    push @{ $entry->{locations} }, $parsed->{location};
+                }
+            }
+            $entry->{server} ||= $parsed->{server};
+            $entry->{usn}    ||= $parsed->{usn};
+        }
+    };
+
+    my $probe_collected = sub {
+        # Always include explicit ip_hint / saved IPs if SSDP missed them (cross-VLAN / Docker bridge)
+        if (!$opts->{mock_packets} || $opts->{include_direct_hints}) {
+            for my $dip (@{ $targets->{direct_ips} }) {
+                next if exists $candidates_by_ip{$dip};
+                $candidates_by_ip{$dip} = {
+                    ip        => $dip,
+                    ssdp_port => '8080',
+                    locations => [],
+                };
+            }
+        }
+
+        _probeCandidateMapAsync(\%candidates_by_ip, sub {
+            my ($list, $scanned_ssdp_ips) = @_;
+            $list ||= [];
+            if (@$list) {
+                my $method = ($raw_packets > 0) ? 'ssdp' : 'direct';
+                return $cb->($list, {
+                    method          => $method,
+                    scanned_ips     => $scanned_ssdp_ips,
+                    raw_packets     => $raw_packets,
+                    scanned_subnets => [],
+                });
+            }
+
+            if ($opts->{mock_packets} && !$opts->{mock_subnet_hosts}) {
+                return $cb->([], {
+                    method          => 'ssdp',
+                    scanned_ips     => $scanned_ssdp_ips,
+                    raw_packets     => $raw_packets,
+                    scanned_subnets => [],
+                });
+            }
+
+            # Fallback: non-blocking TCP 8080/80 + HTTP /goform sweep across LAN/hinted/player /24 subnets
+            _scanSubnetsForAvrAsync($targets->{subnets}, sub {
+                my ($sub_list, $sub_scanned) = @_;
+                $sub_list ||= [];
+                return $cb->($sub_list, {
+                    method          => (@$sub_list ? 'subnet' : 'ssdp+subnet'),
+                    scanned_ips     => ($scanned_ssdp_ips + ($sub_scanned || 0)),
+                    raw_packets     => $raw_packets,
+                    scanned_subnets => $targets->{subnets},
+                });
+            }, $opts);
+        }, 3.8);
+    };
+
+    if ($opts->{mock_packets} && ref($opts->{mock_packets}) eq 'ARRAY') {
+        for my $pkt (@{ $opts->{mock_packets} }) {
+            next unless $pkt && ref($pkt) eq 'HASH';
+            $collect_packet->($pkt->{raw}, $pkt->{peer_ip});
+        }
+        return $probe_collected->();
+    }
+
+    my $sock;
+    eval {
+        require IO::Socket::INET;
+        require Fcntl;
+        require Socket;
+        $sock = IO::Socket::INET->new(
+            Proto     => 'udp',
+            LocalAddr => '0.0.0.0',
+            LocalPort => 0,
+            Blocking  => 0,
+            Broadcast => 1,
+        );
+        if ($sock) {
+            my $flags = fcntl($sock, Fcntl::F_GETFL(), 0);
+            fcntl($sock, Fcntl::F_SETFL(), $flags | Fcntl::O_NONBLOCK()) if defined $flags;
+            eval { setsockopt($sock, Socket::SOL_SOCKET(), Socket::SO_REUSEADDR(), 1); };
+            eval { bind($sock, Socket::sockaddr_in(0, Socket::INADDR_ANY())); };
+            eval {
+                my $ipproto_ip = eval { Socket::IPPROTO_IP() } || 0;
+                my $mcast_ttl  = eval { Socket::IP_MULTICAST_TTL() } || 33;
+                setsockopt($sock, $ipproto_ip, $mcast_ttl, pack('C', 2));
+            };
+        }
+    };
+
+    unless ($sock) {
+        _warnLog("[SSDP] Could not open UDP discovery socket: $@. Falling back to direct/subnet probe.");
+        return $probe_collected->();
+    }
+
+    my $finished_udp = 0;
+    my ($udp_timer, $retry_timer);
+    my $finish_udp = sub {
+        return if $finished_udp;
+        $finished_udp = 1;
+        require Slim::Utils::Timers;
+        eval { Slim::Utils::Timers::killTimers(undef, $udp_timer); }   if $udp_timer;
+        eval { Slim::Utils::Timers::killTimers(undef, $retry_timer); } if $retry_timer;
+        eval {
+            require Slim::Networking::Select;
+            Slim::Networking::Select::removeRead($sock);
+        };
+        eval { close($sock); };
+        $probe_collected->();
+    };
+
+    eval {
+        require Slim::Networking::Select;
+        require Socket;
+
+        Slim::Networking::Select::addRead($sock, sub {
+            return if $finished_udp;
+            for (1 .. 64) {
+                my $buf = '';
+                my $peer = recv($sock, $buf, 4096, 0);
+                last unless defined $peer;
+                my $peer_ip = '';
+                eval {
+                    my ($p_port, $p_addr) = Socket::sockaddr_in($peer);
+                    $peer_ip = Socket::inet_ntoa($p_addr) if $p_addr;
+                };
+                $collect_packet->($buf, $peer_ip) if $buf ne '';
+            }
+        });
+
+        my $mcast_addr = Socket::sockaddr_in(1900, Socket::inet_aton('239.255.255.250'));
+        my @st_list = (
+            'urn:schemas-denon-com:device:ACT-Denon:1',
+            'urn:schemas-upnp-org:device:MediaRenderer:1',
+            'upnp:rootdevice',
+            'ssdp:all',
+        );
+
+        my $send_msearch_burst = sub {
+            return if $finished_udp;
+            local $SIG{PIPE} = 'IGNORE';
+            my $ipproto_ip = eval { Socket::IPPROTO_IP() } || 0;
+            my $mcast_if   = eval { Socket::IP_MULTICAST_IF() };
+
+            # First send via OS default multicast interface
+            for my $st (@st_list) {
+                my $req = _buildSsdpSearchRequest($st, 1);
+                eval { send($sock, $req, 0, $mcast_addr); };
+            }
+
+            # Also send out each local LAN IPv4 interface for multi-NIC / NAS / Docker hosts
+            if (defined $mcast_if) {
+                for my $if_ip (@$server_ips) {
+                    next if _isDockerBridgeSubnet(_extractSubnet24($if_ip));
+                    my $packed_if = eval { Socket::inet_aton($if_ip) };
+                    next unless $packed_if;
+                    eval { setsockopt($sock, $ipproto_ip, $mcast_if, $packed_if); };
+                    for my $st (@st_list) {
+                        my $req = _buildSsdpSearchRequest($st, 1);
+                        eval { send($sock, $req, 0, $mcast_addr); };
+                    }
+                }
+                eval { setsockopt($sock, $ipproto_ip, $mcast_if, pack('N', 0)); };
+            }
+        };
+
+        $send_msearch_burst->();
+
+        require Slim::Utils::Timers;
+        $retry_timer = sub { $send_msearch_burst->(); };
+        Slim::Utils::Timers::setTimer(undef, _hiresTime() + 0.25, $retry_timer);
+
+        $udp_timer = sub { $finish_udp->(); };
+        Slim::Utils::Timers::setTimer(undef, _hiresTime() + $timeout, $udp_timer);
+    };
+    if ($@) {
+        _warnLog("[SSDP] Discovery send/select error: $@");
+        $finish_udp->();
+    }
+}
 sub _queryMarantzStatus {
     my ($rec, $ip, $port, $zone, $endpoint, $client) = @_;
     my $state_key = "$rec:$zone";
@@ -2596,10 +3553,37 @@ sub _handleTelnetLine {
         return;
     }
 
-    if ($line =~ /^PSDIRAC\s+(?:1|2|3)\b/i) {
-        $receiver_roomeq_detected{$rec}{dirac} = 1;
-    } elsif ($line =~ /^PS(?:MULTEQ:(?:AUDYSSEY|FLAT|BYP\.?LR)|DYNEQ\s+ON|DYNVOL\s+(?:LIT|MED|HEV))\b/i) {
+    my $u_ctrl = uc($line);
+    $u_ctrl =~ s/^\s+|\s+$//g;
+    if ($u_ctrl =~ /^PSDIRAC\s+([123]|OFF)\b/) {
+        $receiver_roomeq_detected{$rec}{dirac} = 1 if $1 ne 'OFF';
+        $receiver_room_preset_state{$rec} = "PSDIRAC $1";
+    } elsif ($u_ctrl =~ /^SPPR\s+([12])\b/) {
+        $receiver_room_preset_state{$rec} = "SPPR $1";
+    } elsif ($u_ctrl =~ /^PSMULTEQ:([A-Z0-9._-]+)$/) {
+        my $mq = $1;
+        $receiver_roomeq_detected{$rec}{audyssey} = 1 if $mq ne 'OFF';
+        $receiver_room_preset_state{$rec} = "PSMULTEQ:$mq";
+    } elsif ($u_ctrl =~ /^PSDYNVOL\s+(OFF|LIT|MED|HEV)\b/) {
+        $receiver_roomeq_detected{$rec}{audyssey} = 1 if $1 ne 'OFF';
+        $receiver_dynvol_state{$rec} = $1;
+    } elsif ($u_ctrl =~ /^PSDYNEQ\s+ON\b/) {
         $receiver_roomeq_detected{$rec}{audyssey} = 1;
+    } elsif ($u_ctrl =~ /^DIM\s+(BRI|DIM|DAR|OFF)\b/) {
+        $receiver_dimmer_state{$rec} = $1;
+    } elsif ($u_ctrl =~ /^ECO(AUTO|ON|OFF)\b/) {
+        $receiver_eco_state{$rec} = $1;
+    } elsif ($u_ctrl =~ /^SLPOFF$/) {
+        $receiver_sleep_state{"$rec:MV"} = 'off';
+    } elsif ($u_ctrl =~ /^SLP(\d{3})$/) {
+        $receiver_sleep_state{"$rec:MV"} = '' . int($1);
+    } elsif ($u_ctrl =~ /^Z2SLPOFF$/) {
+        $receiver_sleep_state{"$rec:Z2"} = 'off';
+    } elsif ($u_ctrl =~ /^Z2SLP(\d{3})$/) {
+        $receiver_sleep_state{"$rec:Z2"} = '' . int($1);
+    } elsif ($u_ctrl =~ /^(MS|Z2)(SMART|QUICK)([1-5])$/) {
+        my $z_key = ($1 eq 'Z2') ? 'Z2' : 'MV';
+        $receiver_quick_select_state{"$rec:$z_key"} = "$1$2$3";
     }
 
     my $parsed = parseTelnetLine($line);
@@ -2735,6 +3719,43 @@ sub _handleMarantzXmlResponse {
     }
 
     _recordReceiverDeviceInfo($rec, $content);
+    if ($zone eq 'MV' && $content =~ /<InputFuncList\b/i && $content =~ /<SourceDelete\b/i) {
+        my $xml_entries = parseMainZoneRenameXml($content);
+        if (@$xml_entries) {
+            my $rp = _recPrefix($rec);
+            my $cur_hidden = _getReceiverPref($rec, 'hidden_sources') // '';
+            my $new_hidden = mergeHiddenSourceKeys($cur_hidden, $xml_entries);
+            if ($new_hidden ne $cur_hidden) {
+                $prefs->set("${rp}hidden_sources", $new_hidden);
+            }
+        }
+    }
+    if ($zone eq 'MV') {
+        my $eco_xml = _extractFirstXmlTag($content, qw(EcoMode ecoMode));
+        if (defined $eco_xml && uc($eco_xml) =~ /^(AUTO|ON|OFF)$/) {
+            $receiver_eco_state{$rec} = $1;
+        }
+        my $dim_xml = _extractFirstXmlTag($content, qw(Dimmer dimmer));
+        if (defined $dim_xml && uc($dim_xml) =~ /^(BRI|DIM|DAR|OFF)$/) {
+            $receiver_dimmer_state{$rec} = $1;
+        }
+        my $dv_xml = _extractFirstXmlTag($content, qw(DynamicVolume dynamicVolume));
+        if (defined $dv_xml) {
+            my $udv = uc($dv_xml);
+            $receiver_dynvol_state{$rec} = ($udv eq 'LIGHT' ? 'LIT' : ($udv eq 'MEDIUM' ? 'MED' : ($udv eq 'HEAVY' ? 'HEV' : ($udv =~ /^(OFF|LIT|MED|HEV)$/ ? $udv : ($receiver_dynvol_state{$rec} || '')))));
+        }
+    }
+    my $slp_xml = ($zone eq 'Z2')
+        ? _extractFirstXmlTag($content, qw(Zone2Sleep zone2Sleep Sleep sleep))
+        : _extractFirstXmlTag($content, qw(Sleep sleep));
+    if (defined $slp_xml && $slp_xml ne '') {
+        my $uslp = uc($slp_xml);
+        if ($uslp eq 'OFF' || $uslp eq '0') {
+            $receiver_sleep_state{"$rec:$zone"} = 'off';
+        } elsif ($uslp =~ /(\d+)/) {
+            $receiver_sleep_state{"$rec:$zone"} = '' . int($1);
+        }
+    }
     my $vol  = _extractVolumeFromXml($content, $zone);
     my $mute = _extractMuteFromXml($content, $zone);
 
@@ -3386,6 +4407,78 @@ sub mergeCustomInputNames {
     return join('; ', @out);
 }
 
+sub parseHiddenSourceKeys {
+    my $raw = shift;
+    my %hidden;
+    return \%hidden unless defined $raw && $raw ne '';
+    for my $item (split /[;\r\n,]+/, $raw) {
+        $item =~ s/^\s+|\s+$//g;
+        next if $item eq '';
+        my $norm = _normalizeSourceKey($item);
+        $hidden{$norm} = canonicalCustomSourceKey($item) if $norm ne '';
+    }
+    return \%hidden;
+}
+
+sub isSourceHiddenForReceiver {
+    my ($rec, $source_code) = @_;
+    return 0 unless defined $source_code && $source_code ne '';
+    my $raw = _getReceiverPref($rec || 1, 'hidden_sources');
+    return 0 unless defined $raw && $raw ne '';
+    my $hidden = parseHiddenSourceKeys($raw);
+    my $norm   = _normalizeSourceKey($source_code);
+    return ($norm ne '' && exists $hidden->{$norm}) ? 1 : 0;
+}
+
+sub filterVisibleSources {
+    my ($rec, $sources, $keep_selected) = @_;
+    return [] unless ref($sources) eq 'ARRAY';
+    my $raw = _getReceiverPref($rec || 1, 'hidden_sources');
+    return [ @$sources ] unless defined $raw && $raw ne '';
+    my $hidden    = parseHiddenSourceKeys($raw);
+    my $keep_norm = defined($keep_selected) ? _normalizeSourceKey($keep_selected) : '';
+    my @out;
+    for my $s (@$sources) {
+        next unless ref($s) eq 'HASH';
+        my $norm = _normalizeSourceKey($s->{value});
+        next if $norm ne '' && exists $hidden->{$norm} && $norm ne $keep_norm;
+        push @out, $s;
+    }
+    return \@out;
+}
+
+sub mergeHiddenSourceKeys {
+    my ($existing_raw, $avr_entries) = @_;
+    $avr_entries = [] unless ref($avr_entries) eq 'ARRAY';
+    my @out;
+    my %seen;
+    my %avr_known;
+    for my $e (@$avr_entries) {
+        next unless ref($e) eq 'HASH';
+        my $norm = $e->{norm} || _normalizeSourceKey($e->{key});
+        next unless $norm ne '';
+        $avr_known{$norm} = $e;
+    }
+    if (defined $existing_raw && $existing_raw ne '') {
+        for my $item (split /[;\r\n,]+/, $existing_raw) {
+            $item =~ s/^\s+|\s+$//g;
+            next if $item eq '';
+            my $norm = _normalizeSourceKey($item);
+            next if $norm eq '' || $seen{$norm}++;
+            # If AVR explicitly reports this source as active (deleted=0), drop it; otherwise preserve manual entries
+            next if exists $avr_known{$norm} && !$avr_known{$norm}{deleted};
+            push @out, canonicalCustomSourceKey($item);
+        }
+    }
+    for my $e (@$avr_entries) {
+        next unless ref($e) eq 'HASH' && $e->{deleted};
+        my $norm = $e->{norm} || _normalizeSourceKey($e->{key});
+        next if $norm eq '' || $seen{$norm}++;
+        push @out, $e->{key} || canonicalCustomSourceKey($e->{raw});
+    }
+    return join('; ', @out);
+}
+
 sub _formatZoneVolumeDb {
     my $vol = shift;
     return '--' unless defined $vol && $vol =~ /^\d+$/;
@@ -3440,8 +4533,15 @@ sub getControlSnapshot {
         room_eq           => getEffectiveRoomEq($rec),
         power             => $receiver_power_state{$state_key} || 'UNKNOWN',
         source            => $receiver_source_state{$state_key} || '',
+        source_label      => ($receiver_source_state{$state_key} ? getCustomInputLabel($rec, $receiver_source_state{$state_key}, $receiver_source_state{$state_key}) : ''),
         configured_source => _getZonePref($rec, $zone, 'source') || '',
         surround          => ($zone eq 'MV') ? ($receiver_surround_state{$state_key} || '') : '',
+        quick_select      => $receiver_quick_select_state{$state_key} || '',
+        room_preset       => ($zone eq 'MV') ? ($receiver_room_preset_state{$rec} || '') : '',
+        dynvol            => ($zone eq 'MV') ? ($receiver_dynvol_state{$rec} || '') : '',
+        sleep             => $receiver_sleep_state{$state_key} || '',
+        dimmer            => ($zone eq 'MV') ? ($receiver_dimmer_state{$rec} || '') : '',
+        eco               => ($zone eq 'MV') ? ($receiver_eco_state{$rec} || '') : '',
         volume            => defined($vol) ? int($vol) : undef,
         volume_db         => _formatZoneVolumeDb($vol),
         max_volume        => $max_vol,
@@ -3617,21 +4717,29 @@ sub dispatchControlCommand {
         return { ok => 0, error => 'Invalid room preset command' } unless $rp =~ /^(?:SPPR\s+\d+|PS[A-Z0-9 .:+_-]+)$/i;
         $raw_cmd = $rp;
         $label   = 'Control Room Preset';
+        if (uc($rp) =~ /^PSDYNVOL\s+(OFF|LIT|MED|HEV)$/) {
+            $receiver_dynvol_state{$rec} = $1;
+        } else {
+            $receiver_room_preset_state{$rec} = uc($rp);
+        }
     } elsif ($action eq 'quickselect') {
         my $qs = _formatQuickSelectCmd($value, $zone);
         return { ok => 0, error => 'Invalid Quick/Smart Select command' } unless $qs =~ /^(?:MS|Z2)(?:SMART|QUICK)[1-5]$/;
         $raw_cmd = $qs;
         $label   = 'Control Smart/Quick Select';
+        $receiver_quick_select_state{$state_key} = uc($qs);
     } elsif ($action eq 'sleep') {
         my $v = lc(defined $value ? $value : 'off');
         $v =~ s/^\s+|\s+$//g;
         if ($v eq 'off' || $v eq '0') {
             $raw_cmd = ($zone eq 'Z2') ? 'Z2SLPOFF' : 'SLPOFF';
+            $receiver_sleep_state{$state_key} = 'off';
         } elsif ($v =~ /^\d+$/) {
             my $mins = int($v);
             $mins = 1   if $mins < 1;
             $mins = 120 if $mins > 120;
             $raw_cmd = ($zone eq 'Z2' ? 'Z2SLP' : 'SLP') . sprintf('%03d', $mins);
+            $receiver_sleep_state{$state_key} = "$mins";
         } else {
             return { ok => 0, error => "Invalid sleep timer value '$v'" };
         }
@@ -3643,12 +4751,14 @@ sub dispatchControlCommand {
         return { ok => 0, error => "Invalid dimmer mode '$v'" } unless $v =~ /^(?:BRI|DIM|DAR|OFF)$/;
         $raw_cmd = "DIM $v";
         $label   = 'Control Dimmer';
+        $receiver_dimmer_state{$rec} = $v;
     } elsif ($action eq 'eco') {
         my $v = uc(defined $value ? $value : '');
         $v =~ s/^\s+|\s+$//g;
         return { ok => 0, error => "Invalid eco mode '$v'" } unless $v =~ /^(?:ON|AUTO|OFF)$/;
         $raw_cmd = "ECO$v";
         $label   = 'Control Eco Mode';
+        $receiver_eco_state{$rec} = $v;
     } elsif ($action eq 'raw') {
         return { ok => 0, error => 'Invalid raw command' } if defined($value) && $value =~ /[\r\n\x00-\x1f]/;
         my $cmd = _cleanCmdParam($value);

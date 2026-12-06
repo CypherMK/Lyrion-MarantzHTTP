@@ -6,6 +6,7 @@ A plugin for **Lyrion Music Server (LMS)** to control Marantz and Denon AVRs ind
 
 ## Features
 
+- **SSDP Network Auto-Discovery**: Click **Scan Network** in plugin settings to automatically discover Marantz & Denon receivers on the LAN via SSDP/UPnP, resolve their active HTTP control port (`8080` vs `80`), model, and brand, and fill in IP/port with one click.
 - **Dual-Receiver & Multi-Zone Control**: Independently manage up to two AVRs (`Receiver 1` and `Receiver 2`), each with Main Zone (`MV`) and Zone 2 (`Z2`) bound by LMS player MAC address.
 - **Bidirectional Volume Sync**: Dragging the LMS volume slider updates the AVR, and turning the AVR volume dial or remote updates LMS (with loop/echo suppression).
 - **Bidirectional Telnet Mode (Optional, Port 23) + HTTP Fallback**: Instant AVR status/volume push updates and low-latency outbound command dispatch over a persistent TCP socket, with automatic HTTP fallback (`formiPhoneAppDirect.xml`) and adaptive HTTP polling.
@@ -30,7 +31,7 @@ A plugin for **Lyrion Music Server (LMS)** to control Marantz and Denon AVRs ind
 | Port / Mode | Used For | Typical AVR Models | Notes |
 | --- | --- | --- | --- |
 | **HTTP `8080`** *(default)* | Status XML polling, capability detection, & HTTP command dispatch (`/goform/`) | Newer HEOS-era Marantz & Denon AVRs (e.g., Cinema series, SRx012+, Denon Xx400H+) | Recommended starting point for modern receivers. |
-| **HTTP `80`** *(legacy)* | Same `/goform/` HTTP API on older firmware | Pre-HEOS Marantz & Denon AVRs (e.g., SR6009/7009, Denon Xx000/Xx100/Xx200) | Try port `80` if "Detect Receiver" fails on `8080`. |
+| **HTTP `80`** *(legacy)* | Same `/goform/` HTTP API on older firmware | Pre-HEOS Marantz & Denon AVRs (e.g., SR6009/7009, Denon Xx000/Xx100/Xx200) | Try port `80` if "Read Modes & Capabilities" fails on `8080`. |
 | **Telnet TCP `23`** *(optional)* | Persistent bidirectional socket for instant AVR push updates **and** low-latency outbound commands | Most networked Marantz & Denon AVRs with Serial-over-IP enabled | Enable **Telnet push mode** in plugin settings. Automatically falls back to HTTP if disconnected or busy. |
 
 ### Important Telnet Notes
@@ -52,7 +53,7 @@ On Main Zone startup (or when switching back to the Lyrion input), the plugin ca
 - `MSDTS SURROUND` — DTS Neural:X
 - `MSVIRTUAL` — Virtual
 
-You can also click **Detect Receiver** in the settings UI to probe the active AVR sound mode.
+You can also click **Read Modes & Capabilities** in the settings UI to probe the active AVR sound mode.
 
 ### Dirac Live & Audyssey Presets
 Select a preset from the dropdown or choose **Custom** to enter any raw AVR serial command:
@@ -74,7 +75,7 @@ Select a preset from the dropdown or choose **Custom** to enter any raw AVR seri
 
 ## Troubleshooting
 
-- **Receiver unreachable / "Detect Receiver" fails**
+- **Receiver unreachable / "Read Modes & Capabilities" fails**
   - Verify the AVR IP address and try port `80` instead of `8080` on older models.
   - Ensure **Network Control / IP Control** is set to **Always On** on the AVR (especially if it stops responding after entering standby).
 - **Telnet status stays `reconnecting`**

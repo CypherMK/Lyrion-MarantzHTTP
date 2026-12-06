@@ -34,7 +34,7 @@ sub _buildPrefNames {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @names, 'r2_enabled' if $rec == 2;
-        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names receiver_brand room_eq_type);
+        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names hidden_sources receiver_brand room_eq_type);
 
         for my $z (@ZONE_KEYS) {
             my @props = qw(mac power_on source quick_select startup_delay);
@@ -622,16 +622,23 @@ sub fetchCustomNamesAjax {
         my ($method, $entries) = @_;
         $entries ||= [];
         my @active  = grep { !$_->{deleted} } @$entries;
+        my @deleted = grep {  $_->{deleted} } @$entries;
         my @renamed = grep { $_->{renamed} } @active;
-        my $formatted = join('; ', map { "$_->{key}=$_->{name}" } @renamed);
+        my $formatted         = join('; ', map { "$_->{key}=$_->{name}" } @renamed);
+        my $deleted_formatted = join('; ', map { $_->{key} } @deleted);
+        my $rp = _recPrefix($rec_idx);
+        eval { $prefs->set("${rp}hidden_sources", $deleted_formatted); };
         return $reply->({
-            success       => 1,
-            receiver      => $rec_idx,
-            method        => $method,
-            total_sources => scalar(@active),
-            renamed_count => scalar(@renamed),
-            renamed       => [ map { { key => $_->{key}, norm => $_->{norm}, name => $_->{name} } } @renamed ],
-            formatted     => $formatted,
+            success           => 1,
+            receiver          => $rec_idx,
+            method            => $method,
+            total_sources     => scalar(@active),
+            renamed_count     => scalar(@renamed),
+            renamed           => [ map { { key => $_->{key}, norm => $_->{norm}, name => $_->{name} } } @renamed ],
+            formatted         => $formatted,
+            deleted_count     => scalar(@deleted),
+            deleted           => [ map { { key => $_->{key}, norm => $_->{norm}, name => $_->{name} } } @deleted ],
+            deleted_formatted => $deleted_formatted,
         });
     };
 
@@ -720,6 +727,66 @@ sub fetchCustomNamesAjax {
     if ($@) {
         $try_mainzone_chain->();
     }
+}
+
+# AJAX endpoint to discover Denon & Marantz AVRs on the local network via SSDP + subnet fallback
+sub discoverReceiversAjax {
+    my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
+
+    my $rec_idx = (defined $params && $params->{rec} && int($params->{rec}) == 2) ? 2 : 1;
+    my $timeout = (defined $params && $params->{timeout} && $params->{timeout} =~ /^\d+(?:\.\d+)?$/)
+        ? (0 + $params->{timeout})
+        : 1.6;
+    $timeout = 0.4 if $timeout < 0.4;
+    $timeout = 4.0 if $timeout > 4.0;
+
+    my $ip_hint = (defined $params && $params->{ip}) ? _sanitizeIp($params->{ip}) : '';
+    my $client_ip = '';
+    if (defined $httpClient && ref($httpClient)) {
+        $client_ip = eval { $httpClient->peerhost() } || '';
+        $client_ip = _sanitizeIp($client_ip) if $client_ip;
+    }
+
+    my $reply = sub {
+        return _sendJsonResponse($classOrClient, $params, $callback, $httpClient, $response, shift, '{"success":0,"count":0,"receivers":[]}');
+    };
+
+    eval { require Plugins::MarantzHTTP::Plugin; } unless Plugins::MarantzHTTP::Plugin->can('discoverReceiversAsync');
+
+    my $sync_result;
+    eval {
+        Plugins::MarantzHTTP::Plugin::discoverReceiversAsync(sub {
+            my ($receivers, $meta) = @_;
+            $receivers ||= [];
+            $meta      ||= {};
+            my $payload = {
+                success         => ($meta->{error} ? 0 : 1),
+                receiver        => $rec_idx,
+                count           => scalar(@$receivers),
+                receivers       => $receivers,
+                method          => $meta->{method} || 'ssdp',
+                scanned_ips     => $meta->{scanned_ips} || 0,
+                scanned_subnets => $meta->{scanned_subnets} || [],
+                raw_packets     => $meta->{raw_packets} || 0,
+                ($meta->{error} ? (error => $meta->{error}) : ()),
+            };
+            $sync_result = $reply->($payload);
+        }, {
+            timeout   => $timeout,
+            ip_hint   => $ip_hint,
+            client_ip => $client_ip,
+        });
+    };
+    if ($@) {
+        return $reply->({
+            success   => 0,
+            receiver  => $rec_idx,
+            count     => 0,
+            receivers => [],
+            error     => "Discovery error: $@",
+        });
+    }
+    return $sync_result;
 }
 
 # AJAX endpoint to detect receiver capabilities (supports rec=1 or rec=2, or custom IP/port)
@@ -1042,6 +1109,10 @@ sub _sanitizeSubmittedParams {
         my $cn_key = "pref_${rp}custom_names";
         if (defined $params->{$cn_key}) {
             $params->{$cn_key} =~ s/^\s+|\s+$//g;
+        }
+        my $hs_key = "pref_${rp}hidden_sources";
+        if (defined $params->{$hs_key}) {
+            $params->{$hs_key} =~ s/^\s+|\s+$//g;
         }
 
         my $poll_key = "pref_${rp}poll_interval";

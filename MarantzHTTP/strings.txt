@@ -687,28 +687,28 @@ PLUGIN_MARANTZHTTP_SOUND_MODE_Z1
 	IT	Modalità audio (Zona principale)
 
 PLUGIN_MARANTZHTTP_SOUND_MODE_Z1_DESC
-	EN	Choose the desired audio listening mode for music playback (Stereo, Pure Direct, Multi Ch Stereo, etc.). Click 'Detect' to read active settings from your receiver.
-	NL	Kies de gewenste audiomodus voor muziekweergave (Stereo, Pure Direct, Multi Ch Stereo, etc.). Klik op 'Detecteer' om de mogelijkheden van uw receiver uit te lezen.
-	DE	Wählen Sie den gewünschten Klangmodus für die Musikwiedergabe (Stereo, Pure Direct, Multi Ch Stereo usw.). Klicken Sie auf 'Erkennen', um Ihren Receiver abzufragen.
-	FR	Choisissez le mode audio souhaité pour l'écoute musicale (Stereo, Pure Direct, Multi Ch Stereo, etc.). Cliquez sur 'Détecter' pour interroger l'ampli.
-	ES	Elija el modo de audio deseado para la música (Stereo, Pure Direct, Multi Ch Stereo, etc.). Haga clic en 'Detectar' para consultar el receptor.
-	IT	Scegli la modalità audio desiderata per la riproduzione musicale (Stereo, Pure Direct, Multi Ch Stereo, ecc.). Fai clic su 'Rileva' per interrogare il sintoamplificatore.
+	EN	Choose the desired audio listening mode for music playback (Stereo, Pure Direct, Multi Ch Stereo, etc.). Click 'Read Modes & Capabilities' to fetch the current sound mode and Dirac/Audyssey features from your receiver.
+	NL	Kies de gewenste audiomodus voor muziekweergave (Stereo, Pure Direct, Multi Ch Stereo, etc.). Klik op 'Lees modi & functies uit' om de huidige geluidsmodus en Dirac/Audyssey-mogelijkheden van uw receiver op te halen.
+	DE	Wählen Sie den gewünschten Klangmodus für die Musikwiedergabe (Stereo, Pure Direct, Multi Ch Stereo usw.). Klicken Sie auf 'Modi & Funktionen auslesen', um den aktuellen Klangmodus sowie Dirac/Audyssey abzurufen.
+	FR	Choisissez le mode audio souhaité pour l'écoute musicale (Stereo, Pure Direct, Multi Ch Stereo, etc.). Cliquez sur 'Lire modes et fonctions' pour récupérer le mode actif et les options Dirac/Audyssey de l'ampli.
+	ES	Elija el modo de audio deseado para la música (Stereo, Pure Direct, Multi Ch Stereo, etc.). Haga clic en 'Leer modos y funciones' para obtener el modo actual y las funciones Dirac/Audyssey del receptor.
+	IT	Scegli la modalità audio desiderata per la riproduzione musicale (Stereo, Pure Direct, Multi Ch Stereo, ecc.). Fai clic su 'Leggi modalità e funzioni' per leggere modalità attiva e funzioni Dirac/Audyssey del ricevitore.
 
 PLUGIN_MARANTZHTTP_DETECT_RECEIVER
-	EN	Detect Receiver
-	NL	Detecteer Receiver
-	DE	Receiver erkennen
-	FR	Détecter l'ampli
-	ES	Detectar receptor
-	IT	Rileva sintoamplificatore
+	EN	Read Modes & Capabilities
+	NL	Lees modi & functies uit
+	DE	Modi & Funktionen auslesen
+	FR	Lire modes et fonctions
+	ES	Leer modos y funciones
+	IT	Leggi modalità e funzioni
 
 PLUGIN_MARANTZHTTP_DETECTING_RECEIVER
-	EN	Detecting receiver...
-	NL	Receiver wordt gedetecteerd...
-	DE	Receiver wird erkannt...
-	FR	Détection de l'ampli...
-	ES	Detectando receptor...
-	IT	Rilevamento sintoamplificatore...
+	EN	Reading modes & capabilities...
+	NL	Modi & functies uitlezen...
+	DE	Lese Modi & Funktionen...
+	FR	Lecture des modes et fonctions...
+	ES	Leyendo modos y funciones...
+	IT	Lettura modalità e funzioni...
 
 PLUGIN_MARANTZHTTP_RECEIVER_NOT_REACHABLE
 	EN	Receiver not reachable at configured IP
@@ -876,12 +876,12 @@ PLUGIN_MARANTZHTTP_R2_MAC_Z2_DESC
 	IT	Indirizzo MAC del lettore dedicato alla zona 2 del secondo sintoamplificatore
 
 PLUGIN_MARANTZHTTP_DETECT_RECEIVER_R2
-	EN	Detect Receiver 2 Capabilities
-	NL	Receiver 2 Detecteren
-	DE	Receiver 2 erkennen
-	FR	Détecter l'ampli 2
-	ES	Detectar receptor 2
-	IT	Rileva sintoamplificatore 2
+	EN	Read Modes & Capabilities (R2)
+	NL	Lees modi & functies uit (R2)
+	DE	Modi & Funktionen auslesen (R2)
+	FR	Lire modes et fonctions (R2)
+	ES	Leer modos y funciones (R2)
+	IT	Leggi modalità e funzioni (R2)
 
 PLUGIN_MARANTZHTTP_RECEIVER_2_DISABLED_NOTE
 	EN	Receiver 2 is currently disabled. Check the box above to activate control for a second receiver.
@@ -1322,3 +1322,105 @@ PLUGIN_MARANTZHTTP_CUSTOM_NAMES_FAILED
 	FR	Impossible de récupérer les noms d'entrées de l'ampli
 	ES	No se pudieron obtener los nombres de entrada del receptor
 	IT	Impossibile recuperare i nomi degli ingressi dal ricevitore
+PLUGIN_MARANTZHTTP_DISCOVER_RECEIVERS
+	EN	Scan Network
+	NL	Zoek receivers
+	DE	Netzwerk durchsuchen
+	FR	Rechercher sur le réseau
+	ES	Buscar receptores
+	IT	Cerca ricevitori
+
+PLUGIN_MARANTZHTTP_DISCOVERING
+	EN	Scanning...
+	NL	Zoeken...
+	DE	Suche läuft...
+	FR	Recherche...
+	ES	Buscando...
+	IT	Ricerca...
+
+PLUGIN_MARANTZHTTP_DISCOVER_FOUND
+	EN	receiver(s) found
+	NL	receiver(s) gevonden
+	DE	Receiver gefunden
+	FR	ampli(s) trouvé(s)
+	ES	receptor(es) encontrado(s)
+	IT	ricevitore/i trovato/i
+
+PLUGIN_MARANTZHTTP_DISCOVER_NONE
+	EN	No Denon/Marantz receivers found via SSDP or subnet scan. Ensure Network Control is Always On (port 8080/80 reachable) or enter the IP manually.
+	NL	Geen Denon/Marantz receivers gevonden via SSDP of subnetscan. Controleer of Netwerkbediening op Altijd Aan staat (poort 8080/80 bereikbaar) of vul het IP handmatig in.
+	DE	Keine Denon/Marantz-Receiver per SSDP oder Subnetz-Scan gefunden. Prüfen Sie, ob Netzwerksteuerung auf Immer Ein steht (Port 8080/80 erreichbar), oder geben Sie die IP manuell ein.
+	FR	Aucun ampli Denon/Marantz détecté via SSDP ou scan du sous-réseau. Vérifiez que le contrôle réseau est sur Toujours activé (port 8080/80 accessible) ou saisissez l'IP manuellement.
+	ES	No se encontraron receptores Denon/Marantz por SSDP ni escaneo de subred. Verifique que el control de red esté Siempre Activo (puerto 8080/80 accesible) o ingrese la IP manualmente.
+	IT	Nessun ricevitore Denon/Marantz trovato via SSDP o scansione della sottorete. Verifica che il controllo di rete sia su Sempre Attivo (porta 8080/80 raggiungibile) o inserisci l'IP manualmente.
+
+PLUGIN_MARANTZHTTP_DISCOVER_FAILED
+	EN	Network scan failed
+	NL	Netwerkscan mislukt
+	DE	Netzwerksuche fehlgeschlagen
+	FR	Échec de la recherche réseau
+	ES	Error en la búsqueda de red
+	IT	Scansione di rete non riuscita
+
+PLUGIN_MARANTZHTTP_DISCOVER_USE
+	EN	Use
+	NL	Gebruik
+	DE	Übernehmen
+	FR	Utiliser
+	ES	Usar
+	IT	Usa
+
+PLUGIN_MARANTZHTTP_DISCOVER_APPLIED
+	EN	Selected
+	NL	Geselecteerd
+	DE	Ausgewählt
+	FR	Sélectionné
+	ES	Seleccionado
+	IT	Selezionato
+PLUGIN_MARANTZHTTP_HIDDEN_SOURCES
+	EN	Hidden inputs (Hide unused sources)
+	NL	Verborgen ingangen (Uitgeschakelde bronnen)
+	DE	Ausgeblendete Eingänge (Deaktivierte Quellen)
+	FR	Entrées masquées (Sources désactivées)
+	ES	Entradas ocultas (Fuentes desactivadas)
+	IT	Ingressi nascosti (Sorgenti disattivate)
+
+PLUGIN_MARANTZHTTP_HIDDEN_SOURCES_DESC
+	EN	Semicolon-separated source codes to hide from Control UI and Zone dropdowns (e.g. DVD; AUX1; AUX2; PHONO). Filled automatically from your receiver's disabled inputs when fetching source names.
+	NL	Puntkomma-gescheiden broncodes die verborgen worden in het bedieningspaneel en de Zone-keuzelijsten (bijv. DVD; AUX1; AUX2; PHONO). Wordt automatisch gevuld met verwijderde/uitgeschakelde ingangen bij 'Ophalen van receiver'.
+	DE	Mit Semikolon getrennte Quellcodes, die in der Steuerung und den Zonen-Listen ausgeblendet werden (z.B. DVD; AUX1; AUX2; PHONO). Wird beim Abrufen vom Receiver automatisch befüllt.
+	FR	Codes sources séparés par des points-virgules à masquer de l'interface de contrôle et des listes de zones (ex. DVD; AUX1; AUX2; PHONO). Rempli automatiquement lors de la récupération depuis l'ampli.
+	ES	Códigos de fuente separados por punto y coma para ocultar del panel de control y listas de zona (ej. DVD; AUX1; AUX2; PHONO). Se completa automáticamente al obtener nombres del receptor.
+	IT	Codici sorgente separati da punto e virgola da nascondere dal pannello di controllo e dai menu zona (es. DVD; AUX1; AUX2; PHONO). Compilato automaticamente durante il recupero dal ricevitore.
+
+PLUGIN_MARANTZHTTP_CUSTOM_AND_HIDDEN_LOADED
+	EN	renamed / hidden inputs loaded
+	NL	namen / verborgen ingangen opgehaald
+	DE	Namen / ausgeblendete Eingänge geladen
+	FR	noms / entrées masquées chargés
+	ES	nombres / entradas ocultas cargados
+	IT	nomi / ingressi nascosti caricati
+
+PLUGIN_MARANTZHTTP_CONTROL_THEME_AUTO
+	EN	Theme: Auto
+	NL	Thema: Auto
+	DE	Design: Auto
+	FR	Thème : Auto
+	ES	Tema: Auto
+	IT	Tema: Auto
+
+PLUGIN_MARANTZHTTP_CONTROL_THEME_DARK
+	EN	Theme: Dark
+	NL	Thema: Donker
+	DE	Design: Dunkel
+	FR	Thème : Sombre
+	ES	Tema: Oscuro
+	IT	Tema: Scuro
+
+PLUGIN_MARANTZHTTP_CONTROL_THEME_LIGHT
+	EN	Theme: Light
+	NL	Thema: Licht
+	DE	Design: Hell
+	FR	Thème : Clair
+	ES	Tema: Claro
+	IT	Tema: Chiaro
