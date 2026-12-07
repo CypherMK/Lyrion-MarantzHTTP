@@ -104,3 +104,9 @@ perl t/01_marantz_core.t
 perl t/02_settings_sanitize.t
 perl t/03_state_machines.t
 ```
+
+
+Development & AI Transparency
+
+This plugin was developed using AI-assisted coding ("vibe coding") for architecture, Perl implementation, unit tests, and documentation. All features, network protocols (HTTP/Telnet), and safety guards have been tested and verified on real Marantz/Denon hardware.
+If you encounter edge cases on specific AVR models or firmware versions, feel free to open an issue or submit a pull request!
