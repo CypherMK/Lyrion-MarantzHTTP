@@ -7,8 +7,9 @@ use base qw(Slim::Plugin::Base);
 use Slim::Control::Request;
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
+use Scalar::Util ();
 
-our $VERSION = '2.6.0';
+our $VERSION = '2.6.1';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -186,7 +187,10 @@ my %receiver_poll_timers;         # Active timer callback ref per receiver
 my %receiver_poll_interval_used;  # Last scheduled interval (seconds) per receiver
 my %receiver_http_errors;         # Consecutive HTTP poll failure count per receiver
 my %telnet_state;                 # Per-receiver Telnet socket, buffer, and reconnect state
+my %telnet_init_timers;           # Active initial-query timer callbacks per receiver
 my %telnet_fail_safe_timers;      # Short settle timers for Telnet fail-safe evaluation
+my %internal_auto_pause_timers;   # Auto-pause clear timers per "$rec:$zone"
+my %control_refresh_timers;       # Debounced control follow-up refresh timers per "$rec:$zone"
 
 # --------------------------------------------------------------------------
 # Logging & Time Helpers
@@ -495,19 +499,117 @@ sub initPlugin {
     checkAndManagePolling();
 }
 
+sub _clearReceiverDetectionCache {
+    my $rec = shift;
+    delete $receiver_model_state{$rec};
+    delete $receiver_brand_detected{$rec};
+    delete $receiver_roomeq_detected{$rec};
+    delete $deviceinfo_probed{$rec};
+    delete $receiver_http_errors{$rec};
+    for my $zone (@ZONES) {
+        delete $http_poll_in_flight{"$rec:$zone"};
+    }
+}
+
 sub _onPreferencesChanged {
+    my ($pref_name) = @_;
+    if (!defined $pref_name || $pref_name =~ /^(?:ip|port)$/) {
+        _clearReceiverDetectionCache(1);
+    }
+    if (!defined $pref_name || $pref_name =~ /^r2_(?:ip|port|enabled)$/) {
+        _clearReceiverDetectionCache(2);
+    }
     syncTelnetConnections();
     checkAndManagePolling();
 }
 
+sub _cancelAllAutoPauseTimers {
+    require Slim::Utils::Timers;
+    for my $key (keys %internal_auto_pause_timers) {
+        if (my $cb = delete $internal_auto_pause_timers{$key}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+    }
+}
+
+sub _cancelAllControlRefreshTimers {
+    require Slim::Utils::Timers;
+    for my $key (keys %control_refresh_timers) {
+        if (my $cb = delete $control_refresh_timers{$key}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+    }
+}
+
+sub _cancelTelnetInitTimers {
+    my $rec = shift || 1;
+    my $list = delete $telnet_init_timers{$rec};
+    return unless $list && ref($list) eq 'ARRAY';
+    require Slim::Utils::Timers;
+    for my $cb (@$list) {
+        eval { Slim::Utils::Timers::killTimers(undef, $cb); } if $cb;
+    }
+}
+
+sub _cancelAllTelnetInitTimers {
+    for my $rec (@RECEIVERS) {
+        _cancelTelnetInitTimers($rec);
+    }
+}
+
+sub _forgetClientState {
+    my $client = shift;
+    return unless $client;
+    my $mac = _clientMac($client);
+    require Slim::Utils::Timers;
+
+    if ($mac) {
+        if (my $cb = delete $sync_unlock_timers{$mac}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+        if (my $cb = delete $mute_sync_unlock_timers{$mac}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $cb); };
+        }
+        delete $syncing_clients{$mac};
+        delete $last_marantz_synced_vol{$mac};
+        delete $last_marantz_vol_sync_time{$mac};
+        delete $mute_syncing_clients{$mac};
+        delete $last_marantz_synced_mute{$mac};
+        delete $last_marantz_mute_sync_time{$mac};
+    }
+
+    my ($rec, $zone) = getClientBinding($client);
+    if ($rec && $zone) {
+        my $state_key = "$rec:$zone";
+        _cancelIdlePowerOff($state_key);
+        _cancelZoneTimers($state_key);
+        if (my $ap_cb = delete $internal_auto_pause_timers{$state_key}) {
+            eval { Slim::Utils::Timers::killTimers(undef, $ap_cb); };
+        }
+        delete $zone_is_playing{$state_key};
+        delete $zone_awaiting_resume{$state_key};
+        delete $internal_auto_pause{$state_key};
+        delete $mismatch_counter{$state_key};
+        delete $match_counter{$state_key};
+    }
+}
+
 sub shutdownPlugin {
     _infoLog("MarantzHTTP plugin shutting down. Stopping all timers and Telnet listeners.");
+    eval {
+        if (Slim::Control::Request->can('unsubscribe')) {
+            Slim::Control::Request::unsubscribe($_)
+                for (\&volumeCallback, \&mutingCallback, \&playbackCallback, \&playTriggerCallback, \&clientLifecycleCallback);
+        }
+    };
     _disconnectAllTelnet();
+    _cancelAllTelnetInitTimers();
     _cancelAllTelnetFailSafeTimers();
     stopPollingTimer();
     _cancelAllZoneTimers();
     _cancelAllIdleTimers();
-    %http_poll_in_flight = ();
+    _cancelAllAutoPauseTimers();
+    _cancelAllControlRefreshTimers();
     require Slim::Utils::Timers;
     for my $mac (keys %sync_unlock_timers) {
         if (my $cb = delete $sync_unlock_timers{$mac}) {
@@ -519,6 +621,41 @@ sub shutdownPlugin {
             eval { Slim::Utils::Timers::killTimers(undef, $cb); };
         }
     }
+    %syncing_clients             = ();
+    %last_marantz_synced_vol     = ();
+    %last_marantz_vol_sync_time  = ();
+    %last_lms_vol_tx             = ();
+    %mute_syncing_clients        = ();
+    %last_marantz_synced_mute    = ();
+    %last_marantz_mute_sync_time = ();
+    %last_lms_mute_tx            = ();
+    %receiver_power_state        = ();
+    %receiver_source_state       = ();
+    %receiver_surround_state     = ();
+    %receiver_volume_state       = ();
+    %receiver_mute_state         = ();
+    %receiver_quick_select_state = ();
+    %receiver_room_preset_state  = ();
+    %receiver_dynvol_state       = ();
+    %receiver_sleep_state        = ();
+    %receiver_dimmer_state       = ();
+    %receiver_eco_state          = ();
+    %http_poll_in_flight         = ();
+    %receiver_model_state        = ();
+    %receiver_brand_detected     = ();
+    %receiver_roomeq_detected    = ();
+    %deviceinfo_probed           = ();
+    %zone_is_playing             = ();
+    %zone_awaiting_resume        = ();
+    %internal_auto_pause         = ();
+    %last_poweron_time           = ();
+    %last_playlist_start_time    = ();
+    %last_startup_dispatch_time  = ();
+    %mismatch_counter            = ();
+    %match_counter               = ();
+    %receiver_poll_interval_used = ();
+    %receiver_http_errors        = ();
+    %telnet_state                = ();
 }
 
 sub clientLifecycleCallback {
@@ -526,7 +663,9 @@ sub clientLifecycleCallback {
     my $client  = $request ? $request->client() : undef;
     _debugLog("[CLIENT EVENT] Client lifecycle change detected. Updating polling state.");
 
-    if ($client && $request && $request->isCommand([['power']])) {
+    if ($client && $request && $request->isCommand([['client'], ['forget']])) {
+        _forgetClientState($client);
+    } elsif ($client && $request && $request->isCommand([['power']])) {
         my ($rec, $zone) = getClientBinding($client);
         if ($rec && $zone) {
             my $state_key   = "$rec:$zone";
@@ -808,14 +947,16 @@ sub playTriggerCallback {
     my $state_key = "$rec:$zone";
 
     my @p_vals = map { $request->getParam($_) } qw(_p0 _p1 _p2);
-    my $is_explicit_pause = (grep({ defined $_ && $_ eq '1' } @p_vals) || $req_str =~ /\bpause\s+1\b/i);
+    my $is_explicit_pause   = (grep({ defined $_ && $_ eq '1' } @p_vals) || $req_str =~ /\bpause\s+1\b/i);
+    my $is_explicit_unpause = (grep({ defined $_ && $_ eq '0' } @p_vals) || $req_str =~ /\bpause\s+0\b/i);
 
     if ($internal_auto_pause{$state_key}) {
-        if ($is_explicit_pause || $request->isCommand([['pause']])) {
+        if ($is_explicit_pause || ($request->isCommand([['pause']]) && !$is_explicit_unpause)) {
             delete $internal_auto_pause{$state_key};
             _debugLog("[EVENT IN] playTriggerCallback handled internal fail-safe auto-pause for '$client_name'");
             return;
         }
+        delete $internal_auto_pause{$state_key} if $is_explicit_unpause;
     }
 
     if ($request->isCommand([['stop']]) ||
@@ -833,7 +974,6 @@ sub playTriggerCallback {
         return;
     }
 
-    my $is_explicit_unpause = (grep({ defined $_ && $_ eq '0' } @p_vals) || $req_str =~ /\bpause\s+0\b/i);
     if ($client->isPaused() && !$is_explicit_unpause) {
         _debugLog("[EVENT IN] playTriggerCallback ignored for '$client_name': player is paused ('$req_str')");
         return;
@@ -994,9 +1134,18 @@ sub playbackCallback {
 # --------------------------------------------------------------------------
 sub _scheduleZoneTimer {
     my ($state_key, $run_at, $sub) = @_;
-    Slim::Utils::Timers::setTimer(undef, $run_at, $sub);
     $zone_pending_timers{$state_key} ||= [];
-    push @{ $zone_pending_timers{$state_key} }, $sub;
+    my $weak_wrapper;
+    my $wrapper = sub {
+        if (my $list = $zone_pending_timers{$state_key}) {
+            @$list = grep { defined $_ && (!defined($weak_wrapper) || $_ != $weak_wrapper) } @$list;
+        }
+        $sub->() if ref($sub) eq 'CODE';
+    };
+    $weak_wrapper = $wrapper;
+    Scalar::Util::weaken($weak_wrapper);
+    push @{ $zone_pending_timers{$state_key} }, $wrapper;
+    Slim::Utils::Timers::setTimer(undef, $run_at, $wrapper);
 }
 
 sub _sendPowerSourceAndVolume {
@@ -1428,6 +1577,9 @@ sub volumeCallback {
     my $request = shift;
     my $client  = $request ? $request->client() : undef;
     return unless $client && $request->isCommand([['mixer'], ['volume']]);
+    return if eval { $request->can('isQuery') && $request->isQuery() };
+    my $param_val = eval { $request->getParam('_newvalue') };
+    return if defined($param_val) && $param_val eq '?';
 
     my $mac         = _clientMac($client);
     my $client_name = _clientName($client);
@@ -1626,7 +1778,7 @@ sub _isReceiverIdleStandby {
         return 0 if $client && eval { $client->isPlaying() };
 
         my $pwr = $receiver_power_state{$state_key};
-        if (defined $pwr && $pwr eq 'ON') {
+        if (defined $pwr && $pwr eq 'ON' && ($receiver_http_errors{$rec} || 0) < 2) {
             return 0;
         }
         if (defined $pwr && $pwr eq 'STANDBY') {
@@ -2366,9 +2518,8 @@ sub _probeSsdpCandidateAsync {
         return $probe_goform->();
     }
 
-    my $try_loc;
-    $try_loc = sub {
-        my $idx = shift;
+    my $try_loc = sub {
+        my ($self_fn, $idx) = @_;
         if ($idx > $#locs) {
             return $probe_goform->();
         }
@@ -2389,19 +2540,19 @@ sub _probeSsdpCandidateAsync {
                     if ($meta{manufacturer} || $meta{model_name}) {
                         $probe_goform->();
                     } else {
-                        $try_loc->($idx + 1);
+                        $self_fn->($self_fn, $idx + 1);
                     }
                 },
-                sub { $try_loc->($idx + 1); },
+                sub { $self_fn->($self_fn, $idx + 1); },
                 { timeout => 1.2 }
             );
             $http->get($loc_url);
         };
         if ($@) {
-            $try_loc->($idx + 1);
+            $self_fn->($self_fn, $idx + 1);
         }
     };
-    $try_loc->(0);
+    $try_loc->($try_loc, 0);
 }
 
 sub _probeCandidateMapAsync {
@@ -2417,15 +2568,15 @@ sub _probeCandidateMapAsync {
     my @enriched;
     my %seen_done;
     my $remaining = scalar(@ips);
-    my $done_all  = 0;
-    my $guard_timer;
+    my $done_all = 0;
+    my $weak_guard;
 
     my $finalize = sub {
         return if $done_all;
         $done_all = 1;
-        if ($guard_timer) {
+        if ($weak_guard) {
             require Slim::Utils::Timers;
-            eval { Slim::Utils::Timers::killTimers(undef, $guard_timer); };
+            eval { Slim::Utils::Timers::killTimers(undef, $weak_guard); };
         }
         # Preserve any SSDP-identified Denon/Marantz candidate if HTTP probe didn't beat guard timer
         for my $ip (@ips) {
@@ -2437,7 +2588,9 @@ sub _probeCandidateMapAsync {
         $cb->($list, scalar(@ips));
     };
 
-    $guard_timer = sub { $finalize->(); };
+    my $guard_timer = sub { $finalize->(); };
+    $weak_guard = $guard_timer;
+    Scalar::Util::weaken($weak_guard);
     eval {
         require Slim::Utils::Timers;
         Slim::Utils::Timers::setTimer(undef, _hiresTime() + $guard_secs, $guard_timer);
@@ -2524,8 +2677,8 @@ sub _scanSubnetsForAvrAsync {
         }, 3.5);
     };
 
-    my $run_wave;
-    $run_wave = sub {
+    my $run_wave = sub {
+        my ($self_wave) = @_;
         if ($cursor > $#targets) {
             return $finish_tcp_scan->();
         }
@@ -2539,14 +2692,14 @@ sub _scanSubnetsForAvrAsync {
         my %done_sock;
         my $pending    = 0;
         my $wave_done  = 0;
-        my $wave_timer;
+        my $weak_wave_timer;
 
         my $complete_wave = sub {
             return if $wave_done;
             $wave_done = 1;
-            if ($wave_timer) {
+            if ($weak_wave_timer) {
                 require Slim::Utils::Timers;
-                eval { Slim::Utils::Timers::killTimers(undef, $wave_timer); };
+                eval { Slim::Utils::Timers::killTimers(undef, $weak_wave_timer); };
             }
             for my $rec (@sockets) {
                 my $s = $rec->{sock};
@@ -2559,7 +2712,7 @@ sub _scanSubnetsForAvrAsync {
                 eval { close($s); };
             }
             @sockets = ();
-            $run_wave->();
+            $self_wave->($self_wave);
         };
 
         eval {
@@ -2609,7 +2762,9 @@ sub _scanSubnetsForAvrAsync {
             if ($pending <= 0) {
                 $complete_wave->();
             } else {
-                $wave_timer = sub { $complete_wave->(); };
+                my $wave_timer = sub { $complete_wave->(); };
+                $weak_wave_timer = $wave_timer;
+                Scalar::Util::weaken($weak_wave_timer);
                 Slim::Utils::Timers::setTimer(undef, _hiresTime() + $wave_timeout, $wave_timer);
             }
         };
@@ -2618,7 +2773,7 @@ sub _scanSubnetsForAvrAsync {
         }
     };
 
-    $run_wave->();
+    $run_wave->($run_wave);
 }
 
 sub discoverReceiversAsync {
@@ -2774,13 +2929,13 @@ sub discoverReceiversAsync {
     }
 
     my $finished_udp = 0;
-    my ($udp_timer, $retry_timer);
+    my ($weak_udp_timer, $weak_retry_timer);
     my $finish_udp = sub {
         return if $finished_udp;
         $finished_udp = 1;
         require Slim::Utils::Timers;
-        eval { Slim::Utils::Timers::killTimers(undef, $udp_timer); }   if $udp_timer;
-        eval { Slim::Utils::Timers::killTimers(undef, $retry_timer); } if $retry_timer;
+        eval { Slim::Utils::Timers::killTimers(undef, $weak_udp_timer); }   if $weak_udp_timer;
+        eval { Slim::Utils::Timers::killTimers(undef, $weak_retry_timer); } if $weak_retry_timer;
         eval {
             require Slim::Networking::Select;
             Slim::Networking::Select::removeRead($sock);
@@ -2847,10 +3002,14 @@ sub discoverReceiversAsync {
         $send_msearch_burst->();
 
         require Slim::Utils::Timers;
-        $retry_timer = sub { $send_msearch_burst->(); };
+        my $retry_timer = sub { $send_msearch_burst->(); };
+        $weak_retry_timer = $retry_timer;
+        Scalar::Util::weaken($weak_retry_timer);
         Slim::Utils::Timers::setTimer(undef, _hiresTime() + 0.25, $retry_timer);
 
-        $udp_timer = sub { $finish_udp->(); };
+        my $udp_timer = sub { $finish_udp->(); };
+        $weak_udp_timer = $udp_timer;
+        Scalar::Util::weaken($weak_udp_timer);
         Slim::Utils::Timers::setTimer(undef, _hiresTime() + $timeout, $udp_timer);
     };
     if ($@) {
@@ -2872,46 +3031,61 @@ sub _queryMarantzStatus {
     my $url = "http://$ip:$port/goform/$endpoint";
 
     require Slim::Networking::SimpleAsyncHTTP;
-    my $http = Slim::Networking::SimpleAsyncHTTP->new(
-        sub {
-            delete $http_poll_in_flight{$state_key};
-            my $res = shift;
-            my $content = eval { $res->content() } || eval { $res->result() } || '';
-            $receiver_http_errors{$rec} = 0;
-            _debugLog("[POLL RESP] Receiver $rec: Received XML status for Zone $zone (" . length($content) . " bytes)");
-            _handleMarantzXmlResponse($rec, $content, $zone, $client);
-        },
-        sub {
-            my ($http, $error) = @_;
-            _debugLog("[POLL ERROR] Receiver $rec: Zone $zone XML query ($endpoint) failed: " . ($error || 'Network error'));
-            if ($endpoint =~ /Lite\.xml$/) {
-                (my $fallback_endpoint = $endpoint) =~ s/Lite\.xml$/\.xml/;
-                my $fallback_url = "http://$ip:$port/goform/$fallback_endpoint";
-                my $http_fallback = Slim::Networking::SimpleAsyncHTTP->new(
-                    sub {
-                        delete $http_poll_in_flight{$state_key};
-                        my $res2 = shift;
-                        my $c2 = eval { $res2->content() } || eval { $res2->result() } || '';
-                        $receiver_http_errors{$rec} = 0;
-                        _handleMarantzXmlResponse($rec, $c2, $zone, $client);
-                    },
-                    sub {
+    eval {
+        my $http = Slim::Networking::SimpleAsyncHTTP->new(
+            sub {
+                delete $http_poll_in_flight{$state_key};
+                my $res = shift;
+                my $content = eval { $res->content() } || eval { $res->result() } || '';
+                $receiver_http_errors{$rec} = 0;
+                _debugLog("[POLL RESP] Receiver $rec: Received XML status for Zone $zone (" . length($content) . " bytes)");
+                _handleMarantzXmlResponse($rec, $content, $zone, $client);
+            },
+            sub {
+                my ($http, $error) = @_;
+                _debugLog("[POLL ERROR] Receiver $rec: Zone $zone XML query ($endpoint) failed: " . ($error || 'Network error'));
+                my $is_transport_err = (defined($error) && $error =~ /\b(?:timed?\s*out|timeout|connection\s+refused|unreachable|no\s+route|reset\s+by\s+peer|connect(?:ion)?\s+failed|dns|name\s+resolution)\b/i) ? 1 : 0;
+                if ($endpoint =~ /Lite\.xml$/ && !$is_transport_err) {
+                    (my $fallback_endpoint = $endpoint) =~ s/Lite\.xml$/\.xml/;
+                    my $fallback_url = "http://$ip:$port/goform/$fallback_endpoint";
+                    eval {
+                        my $http_fallback = Slim::Networking::SimpleAsyncHTTP->new(
+                            sub {
+                                delete $http_poll_in_flight{$state_key};
+                                my $res2 = shift;
+                                my $c2 = eval { $res2->content() } || eval { $res2->result() } || '';
+                                $receiver_http_errors{$rec} = 0;
+                                _handleMarantzXmlResponse($rec, $c2, $zone, $client);
+                            },
+                            sub {
+                                delete $http_poll_in_flight{$state_key};
+                                $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
+                                _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
+                            },
+                            { timeout => 3 }
+                        );
+                        $http_fallback->get($fallback_url);
+                    };
+                    if ($@) {
                         delete $http_poll_in_flight{$state_key};
                         $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
                         _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
-                    },
-                    { timeout => 3 }
-                );
-                $http_fallback->get($fallback_url);
-            } else {
-                delete $http_poll_in_flight{$state_key};
-                $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
-                _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
-            }
-        },
-        { timeout => 3 }
-    );
-    $http->get($url);
+                    }
+                } else {
+                    delete $http_poll_in_flight{$state_key};
+                    $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
+                    _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
+                }
+            },
+            { timeout => 3 }
+        );
+        $http->get($url);
+    };
+    if ($@) {
+        delete $http_poll_in_flight{$state_key};
+        $receiver_http_errors{$rec} = ($receiver_http_errors{$rec} || 0) + 1;
+        _rescheduleReceiverPoll($rec) if $receiver_http_errors{$rec} == 2;
+    }
 }
 
 # --------------------------------------------------------------------------
@@ -2964,6 +3138,8 @@ sub _disconnectTelnet {
     my ($rec, $reset_backoff) = @_;
     my $st = $telnet_state{$rec};
     return unless $st;
+
+    _cancelTelnetInitTimers($rec);
 
     require Slim::Utils::Timers;
     if (my $rt = delete $st->{reconnect_timer}) {
@@ -3150,12 +3326,8 @@ sub _onTelnetReadable {
     $st->{keepalive_sent} = 0;
     $st->{buffer} .= $chunk;
 
-    # Strip Telnet IAC negotiation bytes (255/0xFF) if sent by AVR/bridge
-    if ($st->{buffer} =~ /\xFF/) {
-        $st->{buffer} =~ s/\xFF\xFA.*?\xFF\xF0//gs;
-        $st->{buffer} =~ s/\xFF[\xFB-\xFE].//gs;
-        $st->{buffer} =~ s/\xFF[^\xFA]//gs;
-    }
+    # Strip Telnet IAC negotiation bytes (255/0xFF), preserving incomplete trailing IAC sequences
+    _stripTelnetIac(\$st->{buffer});
 
     while ($st->{buffer} =~ s/^([^\r\n]*)[\r\n]+//) {
         my $line = $1;
@@ -3281,6 +3453,21 @@ sub _sendTelnetRaw {
     return 1;
 }
 
+sub _stripTelnetIac {
+    my ($buf_ref) = @_;
+    return unless $buf_ref && defined $$buf_ref && index($$buf_ref, "\xFF") >= 0;
+    my $tail = '';
+    if ($$buf_ref =~ s/(\xFF(?:\xFA(?:(?!\xFF\xF0).)*|[\xFB-\xFE])?)\z//s) {
+        $tail = $1;
+        $tail = '' if length($tail) > 256;
+    }
+    $$buf_ref =~ s/\xFF\xFA.*?\xFF\xF0//gs;
+    $$buf_ref =~ s/\xFF[\xFB-\xFE].//gs;
+    $$buf_ref =~ s/\xFF\xFF/\xFF/gs;
+    $$buf_ref =~ s/\xFF.//gs;
+    $$buf_ref .= $tail if $tail ne '';
+}
+
 sub _sendTelnetInitialQueries {
     my $rec = shift || 1;
     my @queries = ('ZM?', 'MV?', 'MU?', 'SI?', 'MS?', 'PSDIRAC ?', 'PSMULTEQ ?');
@@ -3290,13 +3477,24 @@ sub _sendTelnetInitialQueries {
         push @queries, 'Z2?', 'Z2MU?';
     }
 
+    _cancelTelnetInitTimers($rec);
+    $telnet_init_timers{$rec} = [];
+
     require Slim::Utils::Timers;
     my $now = _hiresTime();
     for my $i (0 .. $#queries) {
         my $q = $queries[$i];
-        Slim::Utils::Timers::setTimer(undef, $now + ($i * 0.15), sub {
+        my $weak_cb;
+        my $cb = sub {
+            if (my $list = $telnet_init_timers{$rec}) {
+                @$list = grep { defined $_ && (!defined($weak_cb) || $_ != $weak_cb) } @$list;
+            }
             _sendTelnetRaw($rec, $q) if _isTelnetConnected($rec);
-        });
+        };
+        $weak_cb = $cb;
+        Scalar::Util::weaken($weak_cb);
+        push @{ $telnet_init_timers{$rec} }, $cb;
+        Slim::Utils::Timers::setTimer(undef, $now + ($i * 0.15), $cb);
     }
 }
 
@@ -3344,7 +3542,7 @@ sub parseTelnetLine {
         } else {
             $vol = int($digits);
         }
-        $vol = 0 if $vol == 99; # 99 represents -- (minimum/mute) on older AVRs
+        $vol = 0 if $vol >= 99; # 99 / 995 represent -- (minimum/mute) on Denon/Marantz AVRs
         return { zone => 'MV', volume => $vol };
     }
 
@@ -3383,14 +3581,14 @@ sub parseTelnetLine {
         } else {
             $vol = int($digits);
         }
-        $vol = 0 if $vol == 99;
+        $vol = 0 if $vol >= 99;
         return { zone => 'Z2', volume => $vol };
     }
 
     if ($u =~ /^Z2([A-Z0-9\/ _-]+)$/) {
         my $sub = $1;
         $sub =~ s/^\s+|\s+$//g;
-        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|SMART|FAVORITE|SLP|HDMIAUDIO|TONE|BASS|TREBLE|BAS|TRE|DYNVOL|DYNEQ|DIRAC|MULTEQ)/) {
+        if ($sub ne '' && $sub !~ /^(?:CS|CV|HPF|PS|QUICK|SMART|FAVORITE|SLP|HDMIAUDIO|TONE|BASS|TREBLE|BAS|TRE|DYNVOL|DYNEQ|DIRAC|MULTEQ|UP$|DOWN$|MAX$|SOURCE$|LOCK(?:ON|OFF)?$|CH\d*$)/) {
             return { zone => 'Z2', input => $sub };
         }
     }
@@ -3455,16 +3653,16 @@ sub queryTelnetSourceNamesAsync {
         return $cb->([]);
     }
 
-    my $done     = 0;
-    my $buf      = '';
-    my @lines    = ();
-    my $timer_cb;
+    my $done  = 0;
+    my $buf   = '';
+    my @lines = ();
+    my $weak_timer;
     my $finish = sub {
         return if $done;
         $done = 1;
-        if ($timer_cb) {
+        if ($weak_timer) {
             require Slim::Utils::Timers;
-            eval { Slim::Utils::Timers::killTimers(undef, $timer_cb); };
+            eval { Slim::Utils::Timers::killTimers(undef, $weak_timer); };
         }
         eval {
             require Slim::Networking::Select;
@@ -3476,7 +3674,9 @@ sub queryTelnetSourceNamesAsync {
         eval { $cb->(\@lines); };
     };
 
-    $timer_cb = sub { $finish->(); };
+    my $timer_cb = sub { $finish->(); };
+    $weak_timer = $timer_cb;
+    Scalar::Util::weaken($weak_timer);
     require Slim::Utils::Timers;
     Slim::Utils::Timers::setTimer(undef, _hiresTime() + 1.5, $timer_cb);
 
@@ -3516,11 +3716,7 @@ sub queryTelnetSourceNamesAsync {
                     return;
                 }
                 $buf .= $chunk;
-                if ($buf =~ /\xFF/) {
-                    $buf =~ s/\xFF\xFA.*?\xFF\xF0//gs;
-                    $buf =~ s/\xFF[\xFB-\xFE].//gs;
-                    $buf =~ s/\xFF[^\xFA]//gs;
-                }
+                _stripTelnetIac(\$buf);
                 while ($buf =~ s/^([^\r\n]*)[\r\n]+//) {
                     my $ln = $1;
                     $ln =~ s/^\s+|\s+$//g;
@@ -3643,7 +3839,7 @@ sub _extractFirstXmlTag {
     my ($xml, @tags) = @_;
     for my $tag (@tags) {
         my $val = _extractXmlTagValue($xml, $tag);
-        return $val if defined $val;
+        return $val if defined $val && $val ne '';
     }
     return undef;
 }
@@ -3833,9 +4029,15 @@ sub _evaluateFailSafeState {
                     $zone_is_playing{$state_key}      = 0;
                     eval {
                         require Slim::Utils::Timers;
-                        Slim::Utils::Timers::setTimer(undef, _hiresTime() + 3.0, sub {
+                        if (my $old_ap = delete $internal_auto_pause_timers{$state_key}) {
+                            Slim::Utils::Timers::killTimers(undef, $old_ap);
+                        }
+                        my $ap_cb = sub {
+                            delete $internal_auto_pause_timers{$state_key};
                             delete $internal_auto_pause{$state_key};
-                        });
+                        };
+                        $internal_auto_pause_timers{$state_key} = $ap_cb;
+                        Slim::Utils::Timers::setTimer(undef, _hiresTime() + 3.0, $ap_cb);
                     };
                     $client->execute(['pause', 1]);
                 }
@@ -4014,8 +4216,8 @@ sub _applyMarantzZoneState {
         }
     }
 
-    # 2. Volume Sync: Marantz -> Lyrion
-    if (_getReceiverPref($rec, 'sync_volume') && defined $state->{volume} && !$effective_mute) {
+    # 2. Volume Sync: Marantz -> Lyrion (skip when standby to avoid -- / 0 overwrite)
+    if (_getReceiverPref($rec, 'sync_volume') && defined $state->{volume} && !$effective_mute && !$is_standby) {
         my $vol = int($state->{volume});
         my $max_vol = _getZoneMaxVolume($rec, $zone);
         $vol = 0        if $vol < 0;
@@ -4514,7 +4716,8 @@ sub getControlSnapshot {
 
     my $idle_remaining;
     if ($zone_idle_timers{$state_key} && $zone_idle_start_time{$state_key}) {
-        my $timeout_min = _getZonePref($rec, $zone, 'idle_timeout') || 10;
+        my $timeout_min = _getZonePref($rec, $zone, 'idle_timeout');
+        $timeout_min = 10 unless defined $timeout_min && $timeout_min ne '';
         my $elapsed = time() - $zone_idle_start_time{$state_key};
         my $rem = int($timeout_min * 60 - $elapsed);
         $idle_remaining = $rem > 0 ? $rem : 0;
@@ -4692,10 +4895,12 @@ sub dispatchControlCommand {
         $src = uc($src);
         $src =~ s/[\r\n\x00-\x1f]//g;
         return { ok => 0, error => 'Empty source command' } unless $src ne '';
+        $src =~ s/^(?:SI|Z2)//;
+        return { ok => 0, error => 'Empty source command' } unless $src ne '';
         if ($zone eq 'Z2') {
-            $src = "Z2$src" unless $src =~ /^Z2/;
+            $src = "Z2$src";
         } else {
-            $src = "SI$src" unless $src =~ /^SI/;
+            $src = "SI$src";
         }
         $raw_cmd = $src;
         $label   = 'Control Source';
@@ -4775,9 +4980,15 @@ sub dispatchControlCommand {
     if (!_isTelnetConnected($rec)) {
         eval {
             require Slim::Utils::Timers;
-            Slim::Utils::Timers::setTimer(undef, _hiresTime() + 0.6, sub {
+            if (my $old_cr = delete $control_refresh_timers{$state_key}) {
+                Slim::Utils::Timers::killTimers(undef, $old_cr);
+            }
+            my $cr_cb = sub {
+                delete $control_refresh_timers{$state_key};
                 refreshZoneStatus($rec, $zone);
-            });
+            };
+            $control_refresh_timers{$state_key} = $cr_cb;
+            Slim::Utils::Timers::setTimer(undef, _hiresTime() + 0.6, $cr_cb);
         };
     }
 

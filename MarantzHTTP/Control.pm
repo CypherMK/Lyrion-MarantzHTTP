@@ -77,8 +77,8 @@ sub _resolveTargetRecZone {
     my ($client, $rec_param, $zone_param) = @_;
 
     my ($rec, $zone);
-    if ($rec_param) {
-        $rec = (int($rec_param) == 2 && $prefs->get('r2_enabled')) ? 2 : 1;
+    if (defined $rec_param && $rec_param ne '') {
+        $rec = ($rec_param =~ /^\s*2\s*$/ && $prefs->get('r2_enabled')) ? 2 : 1;
     }
     if ($zone_param) {
         $zone = (uc($zone_param) eq 'Z2') ? 'Z2' : 'MV';
@@ -365,7 +365,8 @@ sub jiveMenu {
         $addAction->('Volume -2', 'volume', '-2');
         $addAction->('Volume -5', 'volume', '-5');
         for my $preset (20, 30, 40, 50, 60) {
-            next if $preset > ($snap->{max_volume} || 98);
+            my $max_v = defined($snap->{max_volume}) ? $snap->{max_volume} : 98;
+            next if $preset > $max_v;
             $addAction->("Volume $preset (" . Plugins::MarantzHTTP::Plugin::_formatZoneVolumeDb($preset) . ")", 'volume', "$preset");
         }
         $addAction->($snap->{mute} ? 'Unmute' : 'Mute', 'mute', 'toggle');
@@ -414,10 +415,13 @@ sub jiveMenu {
         $addSub->("Switch Receiver / Zone (R$rec $zone)", 'zones');
     }
 
-    my $total = scalar(@items);
-    my $index = int($request->getParam('_index') || 0);
-    my $qty   = int($request->getParam('_quantity') || $total || 50);
-    my $end   = $index + $qty - 1;
+    my $total   = scalar(@items);
+    my $raw_idx = $request->getParam('_index');
+    my $index   = (defined $raw_idx && $raw_idx =~ /^\d+$/) ? int($raw_idx) : 0;
+    $index      = $total if $index > $total;
+    my $raw_qty = $request->getParam('_quantity');
+    my $qty     = (defined $raw_qty && $raw_qty =~ /^\d+$/) ? int($raw_qty) : ($total || 50);
+    my $end     = $index + $qty - 1;
     $end = $total - 1 if $end >= $total;
 
     $request->addResult('count', $total);

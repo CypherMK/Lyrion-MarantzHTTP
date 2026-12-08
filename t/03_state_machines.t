@@ -230,6 +230,7 @@ package main;
 require "$plugin_root/MarantzHTTP/Plugin.pm";
 
 sub reset_env {
+    Plugins::MarantzHTTP::Plugin::shutdownPlugin();
     @TIMERS_SCHEDULED = ();
     @TIMERS_KILLED    = ();
     @HTTP_REQUESTS    = ();

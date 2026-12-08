@@ -298,7 +298,7 @@
         <div class="marantz-vol-row">
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(-2)">-2</button>
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(-1)">-1</button>
-            <input type="range" id="ctrl_vol_slider" class="marantz-vol-slider" min="0" max="[% (snapshot.max_volume || 98) | html %]" value="[% (snapshot.volume || 40) | html %]" oninput="previewMarantzVol(this.value)" onchange="sendMarantzCmd('volume', this.value)">
+            <input type="range" id="ctrl_vol_slider" class="marantz-vol-slider" min="0" max="[% (snapshot.max_volume.defined ? snapshot.max_volume : 98) | html %]" value="[% (snapshot.volume.defined ? snapshot.volume : 40) | html %]" oninput="previewMarantzVol(this.value)" onchange="sendMarantzCmd('volume', this.value)">
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(1)">+1</button>
             <button type="button" class="marantz-ctrl-btn" onclick="stepMarantzVol(2)">+2</button>
             <span class="marantz-vol-readout" id="ctrl_vol_readout">[% snapshot.volume | html %] ([% snapshot.volume_db | html %])</span>
@@ -529,45 +529,75 @@
 
         var slider = document.getElementById('ctrl_vol_slider');
         if (slider) {
-            slider.max = snap.max_volume || 98;
+            slider.max = (typeof snap.max_volume === 'number') ? snap.max_volume : 98;
             if (typeof snap.volume === 'number') {
                 slider.value = snap.volume;
                 previewMarantzVol(snap.volume);
             }
         }
 
-        var tabsEl = document.getElementById('ctrl_zone_tabs');
-        tabsEl.innerHTML = '';
-        var snaps = data.snapshots || [];
-        for (var i = 0; i < snaps.length; i++) {
-            (function(item) {
-                var b = document.createElement('button');
-                b.type = 'button';
-                var isAct = (item.receiver === activeRec && item.zone === activeZone);
-                b.className = isAct ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
-                b.innerText = 'R' + item.receiver + ' ' + item.zone_label + ' (' + (item.power || '?') + ')';
-                b.onclick = function() { switchControlZone(item.receiver, item.zone); };
-                tabsEl.appendChild(b);
-            })(snaps[i]);
+        function syncButtonGrid(gridEl, items, keyFn, applyPropsFn, onClickFactory) {
+            if (!gridEl) return;
+            var existing = gridEl.children;
+            var matchesOrder = (existing.length === items.length);
+            if (matchesOrder) {
+                for (var k = 0; k < items.length; k++) {
+                    if (existing[k].getAttribute('data-grid-key') !== keyFn(items[k])) {
+                        matchesOrder = false;
+                        break;
+                    }
+                }
+            }
+            if (!matchesOrder) {
+                gridEl.innerHTML = '';
+                for (var i = 0; i < items.length; i++) {
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.setAttribute('data-grid-key', keyFn(items[i]));
+                    btn.onclick = onClickFactory(items[i]);
+                    applyPropsFn(btn, items[i]);
+                    gridEl.appendChild(btn);
+                }
+            } else {
+                for (var j = 0; j < items.length; j++) {
+                    applyPropsFn(existing[j], items[j]);
+                }
+            }
         }
+
+        var tabsEl = document.getElementById('ctrl_zone_tabs');
+        var snaps = data.snapshots || [];
+        syncButtonGrid(
+            tabsEl,
+            snaps,
+            function(item) { return String(item.receiver) + ':' + String(item.zone); },
+            function(b, item) {
+                var isAct = (item.receiver === activeRec && item.zone === activeZone);
+                var cls = isAct ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
+                var txt = 'R' + item.receiver + ' ' + item.zone_label + ' (' + (item.power || '?') + ')';
+                if (b.className !== cls) b.className = cls;
+                if (b.innerText !== txt) b.innerText = txt;
+            },
+            function(item) { return function() { switchControlZone(item.receiver, item.zone); }; }
+        );
 
         var srcGrid = document.getElementById('ctrl_sources_grid');
-        srcGrid.innerHTML = '';
         var sources = data.sources || [];
-        for (var s = 0; s < sources.length; s++) {
-            (function(src) {
-                var b = document.createElement('button');
-                b.type = 'button';
-                b.className = srcMatch(src.value, snap.source) ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
-                b.innerText = src.short || src.name;
-                b.title = src.value;
-                b.onclick = function() { sendMarantzCmd('source', src.value); };
-                srcGrid.appendChild(b);
-            })(sources[s]);
-        }
+        syncButtonGrid(
+            srcGrid,
+            sources,
+            function(src) { return String(src.value); },
+            function(b, src) {
+                var cls = srcMatch(src.value, snap.source) ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
+                var txt = src.short || src.name;
+                if (b.className !== cls) b.className = cls;
+                if (b.innerText !== txt) b.innerText = txt;
+                if (b.title !== src.value) b.title = src.value;
+            },
+            function(src) { return function() { sendMarantzCmd('source', src.value); }; }
+        );
 
         var qsGrid = document.getElementById('ctrl_qs_grid');
-        qsGrid.innerHTML = '';
         var qss = data.quick_selects || [];
         var secQs = document.getElementById('sec_quick_selects');
         var hdrQs = document.getElementById('hdr_quick_selects');
@@ -578,20 +608,21 @@
             else hdrQs.innerText = '[% "PLUGIN_MARANTZHTTP_QUICK_SELECT_LABEL" | string %]';
         }
         var curQs = normCmd(snap.quick_select);
-        for (var q = 0; q < qss.length; q++) {
-            (function(qs) {
-                var b = document.createElement('button');
-                b.type = 'button';
+        syncButtonGrid(
+            qsGrid,
+            qss,
+            function(qs) { return String(qs.value); },
+            function(b, qs) {
                 var isActQs = (curQs && normCmd(qs.value) === curQs);
-                b.className = isActQs ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
+                var cls = isActQs ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
                 var cleanQs = qs.name.replace(/\s*\([^)]*\)\s*$/, '');
                 if (snap.brand === 'marantz') cleanQs = cleanQs.replace(/^Marantz\s+/i, '');
                 if (snap.brand === 'denon') cleanQs = cleanQs.replace(/^Denon\s+/i, '');
-                b.innerText = cleanQs;
-                b.onclick = function() { sendMarantzCmd('quickselect', qs.value); };
-                qsGrid.appendChild(b);
-            })(qss[q]);
-        }
+                if (b.className !== cls) b.className = cls;
+                if (b.innerText !== cleanQs) b.innerText = cleanQs;
+            },
+            function(qs) { return function() { sendMarantzCmd('quickselect', qs.value); }; }
+        );
 
         var isMain = (activeZone === 'MV');
         var roomEq = snap.room_eq || 'both';
@@ -612,36 +643,36 @@
         document.getElementById('btn_all_off').className = isMain ? 'marantz-ctrl-btn' : 'marantz-ctrl-btn marantz-hidden';
 
         var smGrid = document.getElementById('ctrl_sm_grid');
-        smGrid.innerHTML = '';
         var sms = data.sound_modes || [];
-        for (var m = 0; m < sms.length; m++) {
-            (function(sm) {
-                var b = document.createElement('button');
-                b.type = 'button';
+        syncButtonGrid(
+            smGrid,
+            sms,
+            function(sm) { return String(sm.value); },
+            function(b, sm) {
                 var cleanSm = sm.value.toUpperCase().replace(/^MS/, '');
                 var isCur = (snap.surround && snap.surround.toUpperCase() === cleanSm);
-                b.className = isCur ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
-                b.innerText = sm.name;
-                b.onclick = function() { sendMarantzCmd('soundmode', sm.value); };
-                smGrid.appendChild(b);
-            })(sms[m]);
-        }
+                var cls = isCur ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
+                if (b.className !== cls) b.className = cls;
+                if (b.innerText !== sm.name) b.innerText = sm.name;
+            },
+            function(sm) { return function() { sendMarantzCmd('soundmode', sm.value); }; }
+        );
 
         var rpGrid = document.getElementById('ctrl_rp_grid');
-        rpGrid.innerHTML = '';
         var rps = data.room_presets || [];
         var curRp = normCmd(snap.room_preset);
-        for (var r = 0; r < rps.length; r++) {
-            (function(rp) {
-                var b = document.createElement('button');
-                b.type = 'button';
+        syncButtonGrid(
+            rpGrid,
+            rps,
+            function(rp) { return String(rp.value); },
+            function(b, rp) {
                 var isActRp = (curRp && normCmd(rp.value) === curRp);
-                b.className = isActRp ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
-                b.innerText = rp.name;
-                b.onclick = function() { sendMarantzCmd('roompreset', rp.value); };
-                rpGrid.appendChild(b);
-            })(rps[r]);
-        }
+                var cls = isActRp ? 'marantz-ctrl-btn active' : 'marantz-ctrl-btn';
+                if (b.className !== cls) b.className = cls;
+                if (b.innerText !== rp.name) b.innerText = rp.name;
+            },
+            function(rp) { return function() { sendMarantzCmd('roompreset', rp.value); }; }
+        );
 
         // Extended active states: Night/Dynamic Volume, Sleep Timer, Dimmer, Eco Mode
         setDataButtonsActive('row_dynvol', 'data-dynvol', snap.dynvol || '');
@@ -664,6 +695,8 @@
     };
 
     var followUpTimer = null;
+    var pollTimer = null;
+    var pollInFlight = false;
     var pollTickCount = 0;
 
     function fetchSnapshotOnly() {
@@ -717,17 +750,31 @@
             applyControlTheme(localStorage.getItem('marantz_ctrl_theme') || 'auto');
         } catch(e) {}
         refreshMarantzControl();
-        setInterval(function() {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(function() {
             if (typeof document !== 'undefined' && document.hidden) return;
+            if (pollInFlight) return;
+            pollInFlight = true;
             pollTickCount++;
             var useRefresh = (pollTickCount % 2 === 0) ? '&refresh=1' : '';
             var url = webroot + 'plugins/MarantzHTTP/control.json?rec=' + activeRec + '&zone=' + activeZone + useRefresh;
             fetch(url, { cache: 'no-store' })
                 .then(function(r) { return r.json(); })
-                .then(function(data) { renderPayload(data); })
-                .catch(function() {});
+                .then(function(data) {
+                    pollInFlight = false;
+                    renderPayload(data);
+                })
+                .catch(function() {
+                    pollInFlight = false;
+                });
         }, 3000);
     });
+    function cleanupControlTimers() {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (followUpTimer) { clearTimeout(followUpTimer); followUpTimer = null; }
+    }
+    window.addEventListener('pagehide', cleanupControlTimers);
+    window.addEventListener('beforeunload', cleanupControlTimers);
 })();
 </script>
 

@@ -2,7 +2,7 @@
 <extension>
   <name>MarantzHTTP</name>
   <module>Plugins::MarantzHTTP::Plugin</module>
-  <version>2.6.0</version>
+  <version>2.6.1</version>
   <description>Control two Marantz and Denon receivers independently via HTTP and Telnet with bidirectional volume sync, adaptive standby polling, optional bidirectional Telnet mode (TCP port 23 for instant push updates and low-latency command dispatch) with automatic HTTP fallback, tabbed dual-receiver settings UI, auto-standby on player pause/idle with smart safety guards (source verification, active zone isolation), sound mode selection (Stereo, Direct, Multi Ch Stereo, etc.), Dirac Live and Audyssey room calibration preset selection (Speaker Preset 1/2, Dirac Slots 1-3, MultEQ) on startup, SSDP/UPnP &amp; subnet network receiver auto-discovery, hidden/deleted AVR input filtering, Material Skin dark mode with live active control button states, receiver capability detection, automatic power-on on playlist start, auto playlist playback on receiver power-on with standard and Dynamic Playlists (v4.7.1) support, track shuffle, empty queue guard, Smart Select / Quick Select preset recall, configurable startup command delay, per-zone maximum volume ceiling with -dB display, input selection, non-blocking asynchronous requests, and fail-safe auto-pause/auto-resume.</description>
   <creator>CypherMK</creator>
   <email>none@none.com</email>

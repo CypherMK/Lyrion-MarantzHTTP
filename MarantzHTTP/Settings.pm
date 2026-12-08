@@ -206,7 +206,7 @@ sub getAvailablePlaylists {
     my $force = shift || 0;
     my $now = time();
 
-    if (!$force && $cached_playlists && scalar(@$cached_playlists) > 0 && ($now - $last_playlist_scan < 60)) {
+    if (!$force && $cached_playlists && ($now - $last_playlist_scan < 60)) {
         return $cached_playlists;
     }
 
@@ -594,7 +594,7 @@ sub getPlaylistsAjax {
 # Fallback order: POST AppCommand.xml -> GET formMainZone_MainZoneXml.xml -> Telnet SSFUN ?
 sub fetchCustomNamesAjax {
     my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
-    my $rec_idx    = (defined $params && $params->{rec} && int($params->{rec}) == 2) ? 2 : 1;
+    my $rec_idx    = (defined $params && defined $params->{rec} && $params->{rec} =~ /^\s*2\s*$/) ? 2 : 1;
     my $prefix     = _recPrefix($rec_idx);
     my $default_ip = $prefs->get("${prefix}ip");
     my $def_port   = $prefs->get("${prefix}port") || '8080';
@@ -627,7 +627,11 @@ sub fetchCustomNamesAjax {
         my $formatted         = join('; ', map { "$_->{key}=$_->{name}" } @renamed);
         my $deleted_formatted = join('; ', map { $_->{key} } @deleted);
         my $rp = _recPrefix($rec_idx);
-        eval { $prefs->set("${rp}hidden_sources", $deleted_formatted); };
+        if ($method ne 'Telnet SSFUN') {
+            eval { $prefs->set("${rp}hidden_sources", $deleted_formatted); };
+        } else {
+            $deleted_formatted = $prefs->get("${rp}hidden_sources") || '';
+        }
         return $reply->({
             success           => 1,
             receiver          => $rec_idx,
@@ -727,13 +731,14 @@ sub fetchCustomNamesAjax {
     if ($@) {
         $try_mainzone_chain->();
     }
+    return undef;
 }
 
 # AJAX endpoint to discover Denon & Marantz AVRs on the local network via SSDP + subnet fallback
 sub discoverReceiversAjax {
     my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
 
-    my $rec_idx = (defined $params && $params->{rec} && int($params->{rec}) == 2) ? 2 : 1;
+    my $rec_idx = (defined $params && defined $params->{rec} && $params->{rec} =~ /^\s*2\s*$/) ? 2 : 1;
     my $timeout = (defined $params && $params->{timeout} && $params->{timeout} =~ /^\d+(?:\.\d+)?$/)
         ? (0 + $params->{timeout})
         : 1.6;
@@ -793,7 +798,7 @@ sub discoverReceiversAjax {
 sub detectReceiverAjax {
     my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
 
-    my $rec_idx    = (defined $params && $params->{rec}) ? int($params->{rec}) : 1;
+    my $rec_idx    = (defined $params && defined $params->{rec} && $params->{rec} =~ /^\s*2\s*$/) ? 2 : 1;
     my $prefix     = _recPrefix($rec_idx);
     my $default_ip = $prefs->get("${prefix}ip");
     my $def_port   = $prefs->get("${prefix}port") || '8080';
@@ -956,6 +961,7 @@ sub detectReceiverAjax {
             sound_modes => $sound_modes,
         });
     }
+    return undef;
 }
 
 # Non-blocking page render: zero network delays, instant load time
