@@ -1424,3 +1424,156 @@ PLUGIN_MARANTZHTTP_CONTROL_THEME_LIGHT
 	FR	Thème : Clair
 	ES	Tema: Claro
 	IT	Tema: Chiaro
+
+PLUGIN_MARANTZHTTP_TAB_BACKUP
+	EN	Backup & Restore
+	NL	Backup & Restore
+	DE	Backup & Restore
+	FR	Sauvegarde & Restauration
+	ES	Copia y Restauración
+	IT	Backup e Ripristino
+
+PLUGIN_MARANTZHTTP_BACKUP_SECTION
+	EN	Backup Plugin Settings
+	NL	Backup van Plugin-instellingen
+	DE	Plugin-Einstellungen sichern
+	FR	Sauvegarder les paramètres du plugin
+	ES	Copia de seguridad de ajustes del plugin
+	IT	Backup impostazioni plugin
+
+PLUGIN_MARANTZHTTP_BACKUP_DESC
+	EN	Export all saved MarantzHTTP settings (both receivers, zones, custom input names, playlists, and presets) to a portable JSON file.
+	NL	Exporteer alle opgeslagen MarantzHTTP-instellingen (beide receivers, zones, bronnamen, afspeellijsten en presets) naar een JSON-bestand.
+	DE	Exportieren Sie alle gespeicherten MarantzHTTP-Einstellungen (beide Receiver, Zonen, Quellennamen, Wiedergabelisten und Presets) in eine JSON-Datei.
+	FR	Exportez tous les paramètres MarantzHTTP enregistrés (les deux amplis, zones, noms d'entrées, playlists et préréglages) dans un fichier JSON.
+	ES	Exporte todos los ajustes guardados de MarantzHTTP (ambos receptores, zonas, nombres de entrada, listas y preajustes) a un archivo JSON.
+	IT	Esporta tutte le impostazioni salvate di MarantzHTTP (entrambi i ricevitori, zone, nomi ingressi, playlist e preset) in un file JSON.
+
+PLUGIN_MARANTZHTTP_BACKUP_DOWNLOAD
+	EN	Download Backup (.json)
+	NL	Backup downloaden (.json)
+	DE	Backup herunterladen (.json)
+	FR	Télécharger la sauvegarde (.json)
+	ES	Descargar copia (.json)
+	IT	Scarica backup (.json)
+
+PLUGIN_MARANTZHTTP_BACKUP_REFRESH
+	EN	Refresh Preview
+	NL	Voorbeeld vernieuwen
+	DE	Vorschau aktualisieren
+	FR	Actualiser l'aperçu
+	ES	Actualizar vista previa
+	IT	Aggiorna anteprima
+
+PLUGIN_MARANTZHTTP_BACKUP_COPY
+	EN	Copy JSON
+	NL	JSON kopiëren
+	DE	JSON kopieren
+	FR	Copier JSON
+	ES	Copiar JSON
+	IT	Copia JSON
+
+PLUGIN_MARANTZHTTP_BACKUP_PREVIEW
+	EN	Current Saved Settings (JSON)
+	NL	Huidige opgeslagen instellingen (JSON)
+	DE	Aktuell gespeicherte Einstellungen (JSON)
+	FR	Paramètres enregistrés actuels (JSON)
+	ES	Ajustes guardados actuales (JSON)
+	IT	Impostazioni salvate correnti (JSON)
+
+PLUGIN_MARANTZHTTP_BACKUP_COPIED
+	EN	Backup JSON copied to clipboard
+	NL	Backup-JSON gekopieerd naar klembord
+	DE	Backup-JSON in die Zwischenablage kopiert
+	FR	JSON de sauvegarde copié dans le presse-papiers
+	ES	JSON de copia copiado al portapapeles
+	IT	JSON di backup copiato negli appunti
+
+PLUGIN_MARANTZHTTP_BACKUP_DOWNLOADED
+	EN	Backup downloaded
+	NL	Backup gedownload
+	DE	Backup heruntergeladen
+	FR	Sauvegarde téléchargée
+	ES	Copia descargada
+	IT	Backup scaricato
+
+PLUGIN_MARANTZHTTP_BACKUP_ERROR
+	EN	Failed to load backup from server
+	NL	Kon backup niet ophalen van server
+	DE	Backup konnte nicht vom Server geladen werden
+	FR	Impossible de charger la sauvegarde depuis le serveur
+	ES	No se pudo cargar la copia desde el servidor
+	IT	Impossibile caricare il backup dal server
+
+PLUGIN_MARANTZHTTP_RESTORE_SECTION
+	EN	Restore Plugin Settings
+	NL	Instellingen terugzetten (Restore)
+	DE	Plugin-Einstellungen wiederherstellen
+	FR	Restaurer les paramètres du plugin
+	ES	Restaurar ajustes del plugin
+	IT	Ripristina impostazioni plugin
+
+PLUGIN_MARANTZHTTP_RESTORE_DESC
+	EN	Select a previously exported MarantzHTTP JSON file or paste the JSON content below. Restored settings are applied and saved immediately.
+	NL	Selecteer een eerder geëxporteerd MarantzHTTP JSON-bestand of plak de JSON-inhoud hieronder. Herstelde instellingen worden direct opgeslagen en toegepast.
+	DE	Wählen Sie eine zuvor exportierte MarantzHTTP-JSON-Datei oder fügen Sie den JSON-Inhalt unten ein. Wiederhergestellte Einstellungen werden sofort gespeichert.
+	FR	Sélectionnez un fichier JSON MarantzHTTP exporté ou collez le contenu JSON ci-dessous. Les paramètres restaurés sont enregistrés et appliqués immédiatement.
+	ES	Seleccione un archivo JSON de MarantzHTTP exportado anteriormente o pegue el contenido JSON abajo. Los ajustes se guardan y aplican al instante.
+	IT	Seleziona un file JSON MarantzHTTP esportato in precedenza o incolla il contenuto JSON qui sotto. Le impostazioni ripristinate vengono salvate subito.
+
+PLUGIN_MARANTZHTTP_RESTORE_FILE
+	EN	Backup file (.json)
+	NL	Backupbestand (.json)
+	DE	Backup-Datei (.json)
+	FR	Fichier de sauvegarde (.json)
+	ES	Archivo de copia (.json)
+	IT	File di backup (.json)
+
+PLUGIN_MARANTZHTTP_RESTORE_PASTE
+	EN	Backup JSON content
+	NL	Backup JSON-inhoud
+	DE	Backup-JSON-Inhalt
+	FR	Contenu JSON de sauvegarde
+	ES	Contenido JSON de copia
+	IT	Contenuto JSON di backup
+
+PLUGIN_MARANTZHTTP_RESTORE_BTN
+	EN	Restore Settings
+	NL	Instellingen terugzetten
+	DE	Einstellungen wiederherstellen
+	FR	Restaurer les paramètres
+	ES	Restaurar ajustes
+	IT	Ripristina impostazioni
+
+PLUGIN_MARANTZHTTP_RESTORE_EMPTY
+	EN	Please select a backup file or paste JSON first
+	NL	Selecteer eerst een backupbestand of plak geldige JSON
+	DE	Bitte wählen Sie zuerst eine Backup-Datei oder fügen Sie JSON ein
+	FR	Veuillez d'abord sélectionner un fichier ou coller le JSON
+	ES	Seleccione primero un archivo de copia o pegue el JSON
+	IT	Seleziona prima un file di backup o incolla il JSON
+
+PLUGIN_MARANTZHTTP_RESTORE_INVALID_JSON
+	EN	Invalid JSON format
+	NL	Ongeldig JSON-formaat
+	DE	Ungültiges JSON-Format
+	FR	Format JSON invalide
+	ES	Formato JSON no válido
+	IT	Formato JSON non valido
+
+PLUGIN_MARANTZHTTP_RESTORE_SUCCESS
+	EN	Settings restored and applied
+	NL	Instellingen hersteld en opgeslagen
+	DE	Einstellungen wiederhergestellt und gespeichert
+	FR	Paramètres restaurés et appliqués
+	ES	Ajustes restaurados y guardados
+	IT	Impostazioni ripristinate e applicate
+
+PLUGIN_MARANTZHTTP_RESTORE_ERROR
+	EN	Restore failed
+	NL	Terugzetten mislukt
+	DE	Wiederherstellung fehlgeschlagen
+	FR	Échec de la restauration
+	ES	Error al restaurar
+	IT	Ripristino non riuscito
+

@@ -157,6 +157,48 @@
     cursor: pointer !important;
     margin: 0 !important;
 }
+.marantz-action-btn {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    padding: 5px 12px !important;
+    text-decoration: none !important;
+    font-family: inherit !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    line-height: 1.35 !important;
+    color: #0369a1 !important;
+    border: 1px solid #0284c7 !important;
+    border-radius: 6px !important;
+    background: #f0f9ff !important;
+    cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    transition: all 0.15s ease !important;
+}
+.marantz-action-btn:hover {
+    background: #e0f2fe !important;
+    color: #075985 !important;
+}
+.marantz-action-btn.active {
+    background: #0284c7 !important;
+    color: #ffffff !important;
+    border-color: #0369a1 !important;
+}
+.marantz-backup-textarea {
+    width: 100% !important;
+    min-height: 150px !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+    border: 1px solid #a0aab4 !important;
+    border-radius: 4px !important;
+    padding: 8px !important;
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    box-sizing: border-box !important;
+    resize: vertical !important;
+}
 
 </style>
 
@@ -674,19 +716,38 @@
     }
 
     function switchMarantzTab(tabName) {
-        var isR2 = (tabName === 'r2');
-        var btnR1 = document.getElementById('tab_btn_r1');
-        var btnR2 = document.getElementById('tab_btn_r2');
-        var panelR1 = document.getElementById('tab_panel_r1');
-        var panelR2 = document.getElementById('tab_panel_r2');
+        if (tabName !== 'r1' && tabName !== 'r2' && tabName !== 'backup') {
+            tabName = 'r1';
+        }
+        var isR1     = (tabName === 'r1');
+        var isR2     = (tabName === 'r2');
+        var isBackup = (tabName === 'backup');
+
+        var btnR1     = document.getElementById('tab_btn_r1');
+        var btnR2     = document.getElementById('tab_btn_r2');
+        var btnBackup = document.getElementById('tab_btn_backup');
+        var panelR1     = document.getElementById('tab_panel_r1');
+        var panelR2     = document.getElementById('tab_panel_r2');
+        var panelBackup = document.getElementById('tab_panel_backup');
         var hiddenTab = document.getElementById('active_marantz_tab');
 
-        if (btnR1) btnR1.className = isR2 ? 'marantz-tab-btn' : 'marantz-tab-btn active';
-        if (btnR2) btnR2.className = isR2 ? 'marantz-tab-btn active' : 'marantz-tab-btn';
-        if (panelR1) panelR1.style.display = isR2 ? 'none' : 'block';
-        if (panelR2) panelR2.style.display = isR2 ? 'block' : 'none';
-        if (hiddenTab) hiddenTab.value = isR2 ? 'r2' : 'r1';
-        try { localStorage.setItem('marantz_active_tab', isR2 ? 'r2' : 'r1'); } catch(e) {}
+        if (btnR1)     btnR1.className     = isR1 ? 'marantz-tab-btn active' : 'marantz-tab-btn';
+        if (btnR2)     btnR2.className     = isR2 ? 'marantz-tab-btn active' : 'marantz-tab-btn';
+        if (btnBackup) btnBackup.className = isBackup ? 'marantz-action-btn active' : 'marantz-action-btn';
+
+        if (panelR1)     panelR1.style.display     = isR1 ? 'block' : 'none';
+        if (panelR2)     panelR2.style.display     = isR2 ? 'block' : 'none';
+        if (panelBackup) panelBackup.style.display = isBackup ? 'block' : 'none';
+
+        if (hiddenTab) hiddenTab.value = tabName;
+        try { localStorage.setItem('marantz_active_tab', tabName); } catch(e) {}
+
+        if (isBackup) {
+            var preview = document.getElementById('marantz_backup_preview');
+            if (preview && !preview.value) {
+                loadBackupPreview(false);
+            }
+        }
     }
 
     function _resolveZonePrefName(baseProp, uiPrefix, explicitPrefName) {
@@ -1437,6 +1498,239 @@
             });
     }
 
+    function _setBackupStatusBadge(badgeId, msg, isError) {
+        var badge = document.getElementById(badgeId);
+        if (!badge) return;
+        badge.style.display = 'inline-block';
+        badge.style.color = isError ? '#dc2626' : '#15803d';
+        badge.innerText = msg;
+        if (badge._hideTimer) clearTimeout(badge._hideTimer);
+        badge._hideTimer = setTimeout(function() {
+            if (badge) badge.style.display = 'none';
+        }, 7000);
+    }
+
+    function loadBackupPreview(showBadge) {
+        var preview = document.getElementById('marantz_backup_preview');
+        var url = getMarantzWebroot() + 'plugins/MarantzHTTP/backup.json';
+        return fetch(url, { cache: 'no-store' })
+            .then(function(res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            })
+            .then(function(data) {
+                if (!data || !data.success) throw new Error((data && data.error) || 'Error');
+                var pretty = JSON.stringify(data, null, 2);
+                if (preview) preview.value = pretty;
+                if (showBadge) {
+                    _setBackupStatusBadge('marantz_backup_badge', '\u2713 ' + (data.pref_count || 0) + ' prefs', false);
+                }
+                return data;
+            })
+            .catch(function(err) {
+                if (showBadge) {
+                    _setBackupStatusBadge('marantz_backup_badge', '\u2715 [% "PLUGIN_MARANTZHTTP_BACKUP_ERROR" | string %]', true);
+                }
+                throw err;
+            });
+    }
+
+    function downloadMarantzBackup(btn) {
+        var origVal = btn ? btn.value : '';
+        if (btn) btn.disabled = true;
+        loadBackupPreview(false)
+            .then(function(data) {
+                var pretty = JSON.stringify(data, null, 2);
+                var blob = new Blob([pretty], { type: 'application/json;charset=utf-8' });
+                var d = new Date();
+                var pad = function(n) { return n < 10 ? ('0' + n) : ('' + n); };
+                var fname = 'marantzhttp-backup-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.json';
+                var a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = fname;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
+                _setBackupStatusBadge('marantz_backup_badge', '\u2713 [% "PLUGIN_MARANTZHTTP_BACKUP_DOWNLOADED" | string %]', false);
+            })
+            .catch(function() {
+                _setBackupStatusBadge('marantz_backup_badge', '\u2715 [% "PLUGIN_MARANTZHTTP_BACKUP_ERROR" | string %]', true);
+            })
+            .finally(function() {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.value = origVal;
+                }
+            });
+    }
+
+    function copyMarantzBackup() {
+        var preview = document.getElementById('marantz_backup_preview');
+        var doCopy = function(text) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(text);
+            }
+            preview.select();
+            document.execCommand('copy');
+            return Promise.resolve();
+        };
+        var ensureText = (preview && preview.value)
+            ? Promise.resolve(preview.value)
+            : loadBackupPreview(false).then(function(d) { return JSON.stringify(d, null, 2); });
+        ensureText
+            .then(function(txt) { return doCopy(txt); })
+            .then(function() {
+                _setBackupStatusBadge('marantz_backup_badge', '\u2713 [% "PLUGIN_MARANTZHTTP_BACKUP_COPIED" | string %]', false);
+            })
+            .catch(function() {
+                _setBackupStatusBadge('marantz_backup_badge', '\u2715 [% "PLUGIN_MARANTZHTTP_BACKUP_ERROR" | string %]', true);
+            });
+    }
+
+    function handleBackupFileSelect(inputEl) {
+        if (!inputEl || !inputEl.files || !inputEl.files[0]) return;
+        var file = inputEl.files[0];
+        var reader = new FileReader();
+        reader.onload = function(ev) {
+            var target = document.getElementById('marantz_restore_input');
+            if (target && ev && ev.target) {
+                target.value = ev.target.result || '';
+            }
+        };
+        reader.readAsText(file, 'utf-8');
+    }
+
+    function _setFieldValue(el, val) {
+        if (!el) return;
+        if (el.type === 'checkbox') {
+            el.checked = (val === 1 || val === '1' || val === true || val === 'true');
+            return;
+        }
+        if (el.tagName === 'SELECT') {
+            var strVal = (val === null || val === undefined) ? '' : String(val);
+            var matched = false;
+            for (var i = 0; i < el.options.length; i++) {
+                if (el.options[i].value === strVal || (strVal && el.options[i].value.toLowerCase() === strVal.toLowerCase())) {
+                    el.selectedIndex = i;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched && strVal) {
+                var opt = document.createElement('option');
+                opt.value = strVal;
+                opt.text = strVal;
+                opt.selected = true;
+                el.appendChild(opt);
+            } else if (!matched) {
+                el.value = '';
+            }
+            return;
+        }
+        el.value = (val === null || val === undefined) ? '' : String(val);
+    }
+
+    function _applyRestoredPrefsToDom(restoredPrefs) {
+        if (!restoredPrefs || typeof restoredPrefs !== 'object') return;
+        for (var k in restoredPrefs) {
+            if (!Object.prototype.hasOwnProperty.call(restoredPrefs, k)) continue;
+            var prefName = 'pref_' + k;
+            var nodes = document.getElementsByName(prefName);
+            if (nodes && nodes.length > 0) {
+                for (var n = 0; n < nodes.length; n++) {
+                    _setFieldValue(nodes[n], restoredPrefs[k]);
+                }
+            } else {
+                var byId = document.getElementById(k);
+                if (byId) _setFieldValue(byId, restoredPrefs[k]);
+            }
+        }
+
+        var r2Chk = document.getElementById('r2_enabled');
+        var r2Area = document.getElementById('r2_settings_area');
+        var r2Note = document.getElementById('r2_disabled_note');
+        if (r2Chk) {
+            if (r2Area) r2Area.style.opacity = r2Chk.checked ? '1' : '0.6';
+            if (r2Note) r2Note.style.display = r2Chk.checked ? 'none' : 'block';
+        }
+
+        updateCustomSourceDropdowns('');
+        updateCustomSourceDropdowns('r2_');
+        filterBrandQuickSelects('', (document.getElementById('receiver_brand') || {}).value || 'auto');
+        filterBrandQuickSelects('r2_', (document.getElementById('r2_receiver_brand') || {}).value || 'auto');
+        filterRoomEqOptions('', (document.getElementById('room_eq_type') || {}).value || 'auto');
+        filterRoomEqOptions('r2_', (document.getElementById('r2_room_eq_type') || {}).value || 'auto');
+
+        for (var i = 0; i < MARANTZ_ZONE_PREFIXES.length; i++) {
+            var p = MARANTZ_ZONE_PREFIXES[i];
+            var plEl = document.getElementById('playlist_type_' + p);
+            if (plEl) togglePlaylistType(p, plEl.value);
+            updatePowerVolumeDb(p);
+            updateQuickSelectHint(p);
+        }
+    }
+
+    function restoreMarantzBackup(btn) {
+        var ta = document.getElementById('marantz_restore_input');
+        var raw = ta ? ta.value.replace(/^\s+|\s+$/g, '') : '';
+        if (!raw) {
+            _setBackupStatusBadge('marantz_restore_badge', '\u2715 [% "PLUGIN_MARANTZHTTP_RESTORE_EMPTY" | string %]', true);
+            return;
+        }
+
+        var parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch(e) {
+            _setBackupStatusBadge('marantz_restore_badge', '\u2715 [% "PLUGIN_MARANTZHTTP_RESTORE_INVALID_JSON" | string %]', true);
+            return;
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            _setBackupStatusBadge('marantz_restore_badge', '\u2715 [% "PLUGIN_MARANTZHTTP_RESTORE_INVALID_JSON" | string %]', true);
+            return;
+        }
+
+        var origVal = btn ? btn.value : '';
+        if (btn) btn.disabled = true;
+
+        var bodyParams = new URLSearchParams();
+        bodyParams.set('backup_json', raw);
+        var csrfEl = document.querySelector('input[name="csrfToken"]');
+        if (csrfEl && csrfEl.value) {
+            bodyParams.set('csrfToken', csrfEl.value);
+        }
+
+        fetch(getMarantzWebroot() + 'plugins/MarantzHTTP/restore.json', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+            body: bodyParams.toString()
+        })
+        .then(function(res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+        })
+        .then(function(data) {
+            if (!data || !data.success) {
+                throw new Error((data && data.error) || '[% "PLUGIN_MARANTZHTTP_RESTORE_ERROR" | string %]');
+            }
+            if (data.prefs) {
+                _applyRestoredPrefsToDom(data.prefs);
+            }
+            loadBackupPreview(false).catch(function() {});
+            _setBackupStatusBadge('marantz_restore_badge', '\u2713 [% "PLUGIN_MARANTZHTTP_RESTORE_SUCCESS" | string %] (' + (data.restored_count || 0) + ')', false);
+        })
+        .catch(function(err) {
+            _setBackupStatusBadge('marantz_restore_badge', '\u2715 ' + (err && err.message ? err.message : '[% "PLUGIN_MARANTZHTTP_RESTORE_ERROR" | string %]'), true);
+        })
+        .finally(function() {
+            if (btn) {
+                btn.disabled = false;
+                btn.value = origVal;
+            }
+        });
+    }
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function() {
             updateCustomSourceDropdowns('');
@@ -1478,7 +1772,10 @@
             <span class="marantz-tab-badge">2</span> [% "PLUGIN_MARANTZHTTP_TAB_RECEIVER_2" | string %]
         </button>
         </div>
-        <a href="[% webroot %]plugins/MarantzHTTP/control.html" class="stdbtn" style="padding: 5px 12px; text-decoration: none; font-weight: 600; color: #0369a1; border: 1px solid #0284c7; border-radius: 6px; background: #f0f9ff;">[% "PLUGIN_MARANTZHTTP_OPEN_CONTROL_MENU" | string %]</a>
+        <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="marantz-action-btn" id="tab_btn_backup" onclick="switchMarantzTab('backup')">[% "PLUGIN_MARANTZHTTP_TAB_BACKUP" | string %]</button>
+            <a href="[% webroot %]plugins/MarantzHTTP/control.html" class="stdbtn marantz-action-btn">[% "PLUGIN_MARANTZHTTP_OPEN_CONTROL_MENU" | string %]</a>
+        </div>
     </div>
 
     <!-- TAB 1: RECEIVER 1 (PRIMARY) -->
@@ -1592,6 +1889,48 @@
                 default_power_vol = 30
             %]
         </div>
+    </div>
+
+    <!-- TAB 3: BACKUP & RESTORE -->
+    <div id="tab_panel_backup" class="marantz-tab-panel" style="display: none;">
+        <fieldset class="marantz-group">
+            <legend>[% "PLUGIN_MARANTZHTTP_BACKUP_SECTION" | string %]</legend>
+            <p style="margin: 2px 0 10px 0; color: #475569; font-size: 12px; line-height: 1.45;">
+                [% "PLUGIN_MARANTZHTTP_BACKUP_DESC" | string %]
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px;">
+                <input type="button" class="stdbtn" onclick="downloadMarantzBackup(this)" value="[% 'PLUGIN_MARANTZHTTP_BACKUP_DOWNLOAD' | string %]" style="cursor: pointer; padding: 4px 12px; font-weight: 600;">
+                <input type="button" class="stdbtn" onclick="loadBackupPreview(true)" value="[% 'PLUGIN_MARANTZHTTP_BACKUP_REFRESH' | string %]" style="cursor: pointer; padding: 4px 10px;">
+                <input type="button" class="stdbtn" onclick="copyMarantzBackup()" value="[% 'PLUGIN_MARANTZHTTP_BACKUP_COPY' | string %]" style="cursor: pointer; padding: 4px 10px;">
+                <span id="marantz_backup_badge" style="display: none; font-size: 11px; font-weight: bold;"></span>
+            </div>
+            <div style="margin-bottom: 4px; font-size: 11px; font-weight: 600; color: #334155;">
+                <label for="marantz_backup_preview">[% "PLUGIN_MARANTZHTTP_BACKUP_PREVIEW" | string %]</label>
+            </div>
+            <textarea id="marantz_backup_preview" class="marantz-backup-textarea" readonly="readonly"></textarea>
+        </fieldset>
+
+        <fieldset class="marantz-group">
+            <legend>[% "PLUGIN_MARANTZHTTP_RESTORE_SECTION" | string %]</legend>
+            <p style="margin: 2px 0 10px 0; color: #475569; font-size: 12px; line-height: 1.45;">
+                [% "PLUGIN_MARANTZHTTP_RESTORE_DESC" | string %]
+            </p>
+            <div class="marantz-row" style="margin-bottom: 8px;">
+                <label class="marantz-label" for="marantz_restore_file">[% "PLUGIN_MARANTZHTTP_RESTORE_FILE" | string %]</label>
+                <div class="marantz-info-col"></div>
+                <div class="marantz-control">
+                    <input type="file" id="marantz_restore_file" accept=".json,application/json" onchange="handleBackupFileSelect(this)" style="font-size: 12px;">
+                </div>
+            </div>
+            <div style="margin-bottom: 4px; font-size: 11px; font-weight: 600; color: #334155;">
+                <label for="marantz_restore_input">[% "PLUGIN_MARANTZHTTP_RESTORE_PASTE" | string %]</label>
+            </div>
+            <textarea id="marantz_restore_input" class="marantz-backup-textarea" placeholder='{"plugin":"MarantzHTTP","prefs":{...}}'></textarea>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;">
+                <input type="button" class="stdbtn" onclick="restoreMarantzBackup(this)" value="[% 'PLUGIN_MARANTZHTTP_RESTORE_BTN' | string %]" style="cursor: pointer; padding: 4px 14px; font-weight: 600;">
+                <span id="marantz_restore_badge" style="display: none; font-size: 11px; font-weight: bold;"></span>
+            </div>
+        </fieldset>
     </div>
 </div>
 

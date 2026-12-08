@@ -9,7 +9,7 @@ use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 use Scalar::Util ();
 
-our $VERSION = '2.6.1';
+our $VERSION = '2.6.2';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -476,6 +476,8 @@ sub initPlugin {
             Slim::Web::Pages->addPageFunction("$prefix/detect.json",      \&Plugins::MarantzHTTP::Settings::detectReceiverAjax);
             Slim::Web::Pages->addPageFunction("$prefix/customnames.json", \&Plugins::MarantzHTTP::Settings::fetchCustomNamesAjax);
             Slim::Web::Pages->addPageFunction("$prefix/discover.json",    \&Plugins::MarantzHTTP::Settings::discoverReceiversAjax);
+            Slim::Web::Pages->addPageFunction("$prefix/backup.json",      \&Plugins::MarantzHTTP::Settings::exportBackupAjax);
+            Slim::Web::Pages->addPageFunction("$prefix/restore.json",     \&Plugins::MarantzHTTP::Settings::restoreBackupAjax);
         }
     };
 

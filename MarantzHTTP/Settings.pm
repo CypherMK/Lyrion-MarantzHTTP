@@ -964,6 +964,198 @@ sub detectReceiverAjax {
     return undef;
 }
 
+sub _decodeJsonText {
+    my $raw = shift;
+    return undef unless defined $raw && $raw ne '';
+
+    my $decoded = eval {
+        require JSON::XS;
+        JSON::XS::decode_json($raw);
+    };
+    return $decoded if !$@ && defined $decoded;
+
+    $decoded = eval {
+        require JSON;
+        JSON::decode_json($raw);
+    };
+    return $decoded if !$@ && defined $decoded;
+
+    $decoded = eval {
+        require JSON::PP;
+        JSON::PP->new->utf8(0)->decode($raw);
+    };
+    return $decoded if !$@ && defined $decoded;
+
+    $decoded = eval {
+        require JSON::PP;
+        JSON::PP::decode_json($raw);
+    };
+    return $decoded if !$@ && defined $decoded;
+
+    return undef;
+}
+
+sub _isBoolPrefKey {
+    my $k = shift || '';
+    return 1 if $k eq 'r2_enabled';
+    return 1 if $k =~ /^(?:r2_)?(?:sync_volume|telnet_enabled)$/;
+    return 1 if $k =~ /^(?:r2_)?(?:power_on|set_sound_mode_on_power|set_room_preset_on_power|set_volume_on_power|pause_on_off_or_source|resume_on_source|power_off_on_idle|play_playlist_on_power|shuffle|play_only_if_empty)_z[12]$/;
+    return 0;
+}
+
+sub _buildBackupPayload {
+    my %pref_map;
+    for my $k (_buildPrefNames()) {
+        my $v = $prefs->get($k);
+        if (_isBoolPrefKey($k)) {
+            $pref_map{$k} = $v ? 1 : 0;
+        } else {
+            $pref_map{$k} = defined $v ? "$v" : '';
+        }
+    }
+
+    my @t = gmtime(time());
+    my $iso = sprintf('%04d-%02d-%02dT%02d:%02d:%02dZ', $t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1], $t[0]);
+    my $ver = '2.6.2';
+    eval {
+        no warnings 'once';
+        $ver = $Plugins::MarantzHTTP::Plugin::VERSION if defined $Plugins::MarantzHTTP::Plugin::VERSION;
+    };
+
+    return {
+        success     => 1,
+        plugin      => 'MarantzHTTP',
+        version     => $ver,
+        exported_at => $iso,
+        pref_count  => scalar(keys %pref_map),
+        prefs       => \%pref_map,
+    };
+}
+
+# AJAX endpoint to export all MarantzHTTP plugin preferences as JSON
+sub exportBackupAjax {
+    my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
+
+    my $resp_obj = $response;
+    if (!defined $resp_obj && defined $httpClient && eval { $httpClient->can('header') }) {
+        $resp_obj = $httpClient;
+    }
+    if ($params && $params->{download} && defined $resp_obj && ref($resp_obj) && eval { $resp_obj->can('header') }) {
+        eval { $resp_obj->header('Content-Disposition' => 'attachment; filename="marantzhttp-backup.json"'); };
+    }
+
+    return _sendJsonResponse($classOrClient, $params, $callback, $httpClient, $response, _buildBackupPayload(), '{"success":0,"prefs":{}}');
+}
+
+# AJAX endpoint to validate, sanitize, and restore MarantzHTTP plugin preferences from JSON
+sub restoreBackupAjax {
+    my ($classOrClient, $params, $callback, $httpClient, $response) = @_;
+
+    my $reply = sub {
+        return _sendJsonResponse($classOrClient, $params, $callback, $httpClient, $response, shift, '{"success":0}');
+    };
+
+    my $raw_json = '';
+    if ($params && ref($params) eq 'HASH') {
+        for my $field (qw(backup_json json data)) {
+            if (defined $params->{$field} && $params->{$field} ne '') {
+                $raw_json = $params->{$field};
+                last;
+            }
+        }
+    }
+    if ($raw_json eq '' && defined $httpClient && ref($httpClient)) {
+        for my $method (qw(requestBody content body)) {
+            if (eval { $httpClient->can($method) }) {
+                my $cand = eval { $httpClient->$method() };
+                if (defined $cand && !ref($cand) && $cand =~ /^\s*\{/) {
+                    $raw_json = $cand;
+                    last;
+                }
+            }
+        }
+    }
+
+    if (!defined $raw_json || $raw_json =~ /^\s*$/) {
+        return $reply->({
+            success => 0,
+            error   => 'Backup JSON is empty',
+        });
+    }
+
+    my $decoded = _decodeJsonText($raw_json);
+    if (!$decoded || ref($decoded) ne 'HASH') {
+        return $reply->({
+            success => 0,
+            error   => 'Invalid JSON backup format',
+        });
+    }
+
+    if (defined $decoded->{plugin} && $decoded->{plugin} ne '' && $decoded->{plugin} ne 'MarantzHTTP') {
+        return $reply->({
+            success => 0,
+            error   => "Incompatible backup plugin: $decoded->{plugin} (expected MarantzHTTP)",
+        });
+    }
+
+    my $source_prefs = (exists $decoded->{prefs} && ref($decoded->{prefs}) eq 'HASH')
+        ? $decoded->{prefs}
+        : $decoded;
+
+    my %allowed = map { $_ => 1 } _buildPrefNames();
+    my %meta_keys = map { $_ => 1 } qw(success plugin version exported_at pref_count prefs);
+    my $san_params = {};
+    my @matched_keys;
+    my @skipped_keys;
+
+    for my $k (sort keys %$source_prefs) {
+        if (!$allowed{$k}) {
+            push @skipped_keys, $k unless $meta_keys{$k};
+            next;
+        }
+        my $v = $source_prefs->{$k};
+        next if ref($v);
+        $san_params->{"pref_$k"} = defined $v ? "$v" : '';
+        push @matched_keys, $k;
+    }
+
+    if (scalar(@matched_keys) == 0) {
+        return $reply->({
+            success => 0,
+            error   => 'No valid MarantzHTTP preferences found in backup',
+        });
+    }
+
+    _sanitizeSubmittedParams($san_params);
+
+    my %restored_prefs;
+    for my $k (@matched_keys) {
+        my $val = $san_params->{"pref_$k"};
+        if (_isBoolPrefKey($k)) {
+            $val = (defined $val && $val ne '' && $val ne '0' && lc($val) ne 'false') ? 1 : 0;
+        } else {
+            $val = defined $val ? "$val" : '';
+        }
+        $prefs->set($k, $val);
+        $restored_prefs{$k} = $val;
+    }
+
+    eval {
+        require Plugins::MarantzHTTP::Plugin;
+        Plugins::MarantzHTTP::Plugin::syncTelnetConnections();
+        Plugins::MarantzHTTP::Plugin::checkAndManagePolling();
+        Plugins::MarantzHTTP::Plugin::pollActiveMarantzZones();
+    };
+
+    return $reply->({
+        success        => 1,
+        restored_count => scalar(@matched_keys),
+        skipped_count  => scalar(@skipped_keys),
+        skipped_keys   => \@skipped_keys,
+        prefs          => \%restored_prefs,
+    });
+}
+
 # Non-blocking page render: zero network delays, instant load time
 sub beforeRender {
     my ($class, $params) = @_;

@@ -1,20 +1,70 @@
 # Lyrion MarantzHTTP
 
-A plugin for **Lyrion Music Server (LMS)** to control Marantz and Denon AVRs independently across two receivers and two zones per receiver via HTTP and optional bidirectional Telnet.
+A hardware integration plugin for **Lyrion Music Server (LMS)** to control Marantz and Denon AVRs independently across two receivers and multiple zones via HTTP and optional bidirectional Telnet.
 
-- Community thread: https://forums.lyrion.org/forum/user-forums/3rd-party-software/1835219-announce-marantzhttp
+- **Community Discussion & Support Thread**: https://forums.lyrion.org/forum/user-forums/3rd-party-software/1835219-announce-marantzhttp
+- **Latest Release**: v2.6.2
 
-## Features
+---
 
-- **SSDP Network Auto-Discovery**: Click **Scan Network** in plugin settings to automatically discover Marantz & Denon receivers on the LAN via SSDP/UPnP, resolve their active HTTP control port (`8080` vs `80`), model, and brand, and fill in IP/port with one click.
-- **Dual-Receiver & Multi-Zone Control**: Independently manage up to two AVRs (`Receiver 1` and `Receiver 2`), each with Main Zone (`MV`) and Zone 2 (`Z2`) bound by LMS player MAC address.
-- **Bidirectional Volume Sync**: Dragging the LMS volume slider updates the AVR, and turning the AVR volume dial or remote updates LMS (with loop/echo suppression).
-- **Bidirectional Telnet Mode (Optional, Port 23) + HTTP Fallback**: Instant AVR status/volume push updates and low-latency outbound command dispatch over a persistent TCP socket, with automatic HTTP fallback (`formiPhoneAppDirect.xml`) and adaptive HTTP polling.
-- **Adaptive Polling**: Fast polling while active (`1–10s`), automatically backing off to a slower standby interval (`5–60s`, or disabled with `0`) when idle or in standby.
-- **Auto Power-On, Source Switching & Startup Audio Setup**: Wakes the AVR, selects the configured input source, and optionally applies a startup Sound Mode, Dirac Live / Audyssey preset, and initial power-on volume.
-- **Auto Playlist Playback**: Automatically starts a standard playlist or Dynamic Playlist (Dynamic Playlists v4.7.1 / DPLC / SQLPlayList) when the AVR powers on or switches to Lyrion, with shuffle and empty-queue guard.
-- **Fail-Safe Auto-Pause & Auto-Resume**: Automatically pauses LMS playback if the AVR powers off or switches to another input (after a 15s startup grace period and debounce checks), and optionally resumes when the AVR returns to the Lyrion input.
-- **Idle Auto-Standby with Safety Guards**: Powers off the idle zone (`ZMOFF` / `Z2OFF`) after a configurable inactivity timeout (`1–180 min`) only if playback is not active, the AVR is not already in standby, and the AVR is still on the Lyrion input (leaving other zones untouched).
+## Key Features
+
+### 1. Dedicated Backup & Restore Tab
+- **One-Click JSON Export**: Export all plugin settings across both receivers, zones, player bindings, custom source renames, hidden inputs, volume limits, and startup presets to a portable JSON file.
+- **Browser Download & Clipboard Copy**: Download `marantzhttp-backup.json` or copy the JSON payload directly to your clipboard.
+- **Validated & Safe Restore**: Upload a backup file or paste JSON to instantly restore settings. Validates plugin identity (`MarantzHTTP`), sanitizes IP addresses, ports, and delays, clamps volume limits, skips unwhitelisted keys, and applies changes immediately to live memory and disk without restarting LMS.
+- **Live DOM Synchronization**: Restoring settings updates all visible form fields, dropdowns, and checkboxes on the settings page in real time.
+
+### 2. Dual-Receiver & Multi-Zone Management
+- Independently configure and control up to two AVRs (`Receiver 1` and `Receiver 2`), each with independent **Main Zone (`MV`)** and **Zone 2 (`Z2`)** player bindings mapped to LMS player MAC addresses.
+- Multi-receiver tabbed settings interface with 1-click activation/deactivation for the secondary receiver.
+
+### 3. Smart Select (Marantz) & Quick Select (Denon) Presets
+- Automatically recall a **Smart Select (1–4)** or **Quick Select (1–5)** preset when turning on an LMS player or starting playback.
+- Automatically restores input, volume, sound mode, and calibration profile in a single native hardware command.
+- Intelligent brand filtering hides incompatible presets (e.g. hides Quick Select options when a Marantz receiver is detected).
+
+### 4. Per-Zone Maximum Volume Safety Ceiling & Decibel Display
+- Configure a maximum volume ceiling (`0–98`, `-80 dB` to `+18 dB`) per zone to protect speakers and ears from accidental volume slider jumps in LMS controller apps (Material Skin, iPeng, Squeezer).
+- Real-time decibel conversion display for power-on volume and safety limits.
+
+### 5. Configurable Startup Command Delay
+- Adjustable startup delay (`0.0–15.0s`, default `1.2s`) between waking the receiver and sending input/volume/preset commands.
+- Eliminates clipped audio and dropped commands during AVR power relay and HDMI handshake cycles.
+
+### 6. SSDP Network Auto-Discovery
+- Click **Scan Network** in plugin settings to discover Marantz and Denon receivers across the local network via SSDP/UPnP and subnet scanning.
+- Automatically detects model name, active control port (`8080` vs `80`), and brand, with a 1-click **Use** button to populate configuration.
+
+### 7. Custom Input Renaming & Auto-Fetch
+- Customize input labels (e.g. `CBL/SAT=Lyrion; TV=OLED TV; GAME=PS5`).
+- Click **Fetch from Receiver** to query the AVR via `AppCommand.xml` (or `MainZoneXml.xml` / Telnet `SSFUN` fallback) and automatically import the custom input names configured in the receiver's setup menu.
+- **Hidden / Deleted Source Filtering**: Automatically detects deleted or disabled inputs on the AVR and hides them from control dropdowns.
+
+### 8. Bidirectional Volume & Mute Synchronization
+- Adjusting volume or mute in LMS updates the AVR.
+- Adjusting volume on the AVR front panel or remote instantly updates LMS with echo/loopback suppression.
+
+### 9. Bidirectional Telnet Mode (Port 23) + HTTP Fallback
+- Optional persistent TCP socket for instant push updates and low-latency command dispatch.
+- Graceful degradation: automatically falls back to HTTP (`formiPhoneAppDirect.xml`) if port 23 is busy (e.g. held by Home Assistant) or unreachable.
+
+### 10. Startup Audio Configuration (Sound Modes & Dirac / Audyssey)
+- Automatically apply a dedicated Sound Mode (Stereo, Direct, Pure Direct, Multi Ch Stereo, Dolby Surround, etc.) on power-on.
+- Automatically recall Dirac Live filter slots (Slot 1–3) or Audyssey profiles (Speaker Preset 1/2, Reference, Flat, L/R Bypass, Dynamic EQ) upon startup.
+
+### 11. Automated Playback & Fail-Safe Media Guards
+- **Auto Playlist Playback**: Automatically starts standard playlists or Dynamic Playlists (Dynamic Playlists v4.7.1, DPLC, SQLPlayList) on power-on with shuffle and empty-queue guard.
+- **Fail-Safe Auto-Pause / Auto-Resume**: Automatically pauses LMS playback when the receiver enters standby or switches to another input (with a 15-second grace period and debounce protection), and automatically resumes when returning to Lyrion.
+- **Idle Auto-Standby**: Shuts down the idle zone (`ZMOFF` / `Z2OFF`) after a configurable inactivity timeout (`1–180 min`) without disturbing other active zones or external sources.
+
+### 12. Dedicated Web & Player Control Menu
+- Accessible via the **Open Receiver Bedieningsmenu** button or URL `plugins/MarantzHTTP/control.html`.
+- Responsive web remote interface with volume sliders, mute toggles, input selection, sound modes, Dirac/Audyssey switching, sleep timer, dimmer, and Eco mode.
+- Integrated with LMS CLI, JSON-RPC, and Jive Extras menu on SqueezePlay, iPeng, and hardware players.
+
+### 13. Multi-Language Localization
+- Complete translations in English, Dutch (Nederlands), German (Deutsch), French (Français), Spanish (Español), and Italian (Italiano).
 
 ---
 
@@ -26,87 +76,93 @@ A plugin for **Lyrion Music Server (LMS)** to control Marantz and Denon AVRs ind
 
 ---
 
-## Ports & Transport Guide (80 vs 8080 vs Telnet 23)
+## Transport & Ports Guide (80 vs 8080 vs Telnet 23)
 
 | Port / Mode | Used For | Typical AVR Models | Notes |
 | --- | --- | --- | --- |
-| **HTTP `8080`** *(default)* | Status XML polling, capability detection, & HTTP command dispatch (`/goform/`) | Newer HEOS-era Marantz & Denon AVRs (e.g., Cinema series, SRx012+, Denon Xx400H+) | Recommended starting point for modern receivers. |
-| **HTTP `80`** *(legacy)* | Same `/goform/` HTTP API on older firmware | Pre-HEOS Marantz & Denon AVRs (e.g., SR6009/7009, Denon Xx000/Xx100/Xx200) | Try port `80` if "Read Modes & Capabilities" fails on `8080`. |
-| **Telnet TCP `23`** *(optional)* | Persistent bidirectional socket for instant AVR push updates **and** low-latency outbound commands | Most networked Marantz & Denon AVRs with Serial-over-IP enabled | Enable **Telnet push mode** in plugin settings. Automatically falls back to HTTP if disconnected or busy. |
+| **HTTP `8080`** *(default)* | XML status polling, capability detection, & HTTP command dispatch (`/goform/`) | Modern HEOS-era Marantz & Denon AVRs (Cinema series, SRx012+, Denon Xx400H+) | Recommended for modern receivers. |
+| **HTTP `80`** *(legacy)* | Same `/goform/` HTTP API on earlier hardware | Pre-HEOS Marantz & Denon AVRs (e.g. SR6009/7009, Denon Xx000/Xx100/Xx200) | Use port `80` if port `8080` returns connection refused. |
+| **Telnet TCP `23`** *(optional)* | Bidirectional TCP push updates and low-latency commands | Most networked Marantz & Denon AVRs | Enable in settings. Falls back to HTTP automatically if the single socket is in use. |
 
-### Important Telnet Notes
-- **Single-client limit**: Most Marantz and Denon receivers only allow **1–2 simultaneous Telnet connections** on port `23`. If Home Assistant, Crestron, or another control app is already connected via Telnet, the AVR may refuse or drop the plugin's Telnet socket—in that case the plugin automatically falls back to HTTP, or you can disable Telnet mode.
-- **Standby behavior**: Set **Network Control** (or *IP Control*) to **Always On** in your AVR's network settings so the AVR remains reachable via HTTP/Telnet while in standby.
+> **Tip:** Set **Network Control** (or *IP Control*) to **Always On** in your AVR's network setup menu so the unit remains controllable while in standby.
 
 ---
 
-## Sound Modes & Dirac / Audyssey Commands
-
-On Main Zone startup (or when switching back to the Lyrion input), the plugin can automatically apply a Sound Mode and/or Room Calibration Preset.
+## Sound Modes & Calibration Presets Reference
 
 ### Built-in Sound Modes
-- `MSSTEREO` — Stereo
-- `MSDIRECT` — Direct
-- `MSPURE DIRECT` — Pure Direct
-- `MSMCH STEREO` — Multi Ch Stereo
+- `MSSTEREO` — Stereo (with bass management/subwoofer)
+- `MSDIRECT` — Direct (pure signal path)
+- `MSPURE DIRECT` — Pure Direct (maximum audio fidelity, display off)
+- `MSMCH STEREO` — Multi Channel / All Channel Stereo
 - `MSDOLBY DIGITAL` — Dolby Surround
 - `MSDTS SURROUND` — DTS Neural:X
-- `MSVIRTUAL` — Virtual
+- `MSVIRTUAL` — Virtual Surround
 
-You can also click **Read Modes & Capabilities** in the settings UI to probe the active AVR sound mode.
-
-### Dirac Live & Audyssey Presets
-Select a preset from the dropdown or choose **Custom** to enter any raw AVR serial command:
-
+### Dirac Live & Audyssey Room Calibration Presets
 | Command | Action |
 | --- | --- |
 | `SPPR 1` / `SPPR 2` | Speaker Preset 1 / Speaker Preset 2 |
 | `PSDIRAC 1` / `PSDIRAC 2` / `PSDIRAC 3` | Activate Dirac Live filter slot 1, 2, or 3 |
 | `PSDIRAC OFF` | Disable Dirac Live filter |
-| `PSMULTEQ:AUDYSSEY` | Audyssey MultEQ Reference |
-| `PSMULTEQ:FLAT` | Audyssey MultEQ Flat |
-| `PSMULTEQ:BYP.LR` | Audyssey MultEQ Front L/R Bypass |
+| `PSMULTEQ:AUDYSSEY` | Audyssey MultEQ Reference curve |
+| `PSMULTEQ:FLAT` | Audyssey MultEQ Flat curve |
+| `PSMULTEQ:BYP.LR` | Audyssey MultEQ with Front L/R Bypass |
 | `PSMULTEQ:OFF` | Disable Audyssey MultEQ |
 | `PSDYNEQ ON` / `PSDYNEQ OFF` | Enable / Disable Audyssey Dynamic EQ |
 
-*(Note: Spaces in commands such as `MSPURE DIRECT` or `PSDIRAC 1` are sent raw over Telnet and automatically URL-encoded for HTTP.)*
+*(Spaces in commands are preserved raw over Telnet and automatically percent-encoded for HTTP).*
 
 ---
 
-## Troubleshooting
+## Backup & Restore JSON Format
 
-- **Receiver unreachable / "Read Modes & Capabilities" fails**
-  - Verify the AVR IP address and try port `80` instead of `8080` on older models.
-  - Ensure **Network Control / IP Control** is set to **Always On** on the AVR (especially if it stops responding after entering standby).
-- **Telnet status stays `reconnecting`**
-  - Another automation system (e.g., Home Assistant Denon/Marantz integration) may already hold the AVR's port `23` connection, or a firewall is blocking TCP port `23`. HTTP polling and command dispatch continue automatically as fallback.
-- **Auto-pause fires too soon or auto-resume doesn't trigger**
-  - Auto-pause intentionally waits through a **15s startup grace period** plus **3 consecutive HTTP polls** (or a **1.5s Telnet settle check**) to avoid false triggers during input switching.
-  - Auto-resume only triggers if the player was actively playing when paused by fail-safe (manual pauses by the user disarm auto-resume while on the Lyrion source).
-  - Verify your **Input Source** setting matches what the AVR reports (common aliases like `CBL/SAT` ↔ `SISAT/CBL` and `NET` ↔ `HEOS` are matched automatically).
-- **Idle auto-standby does not turn off the AVR**
-  - By design, auto-standby aborts if the player is playing, the AVR is already in `STANDBY`, or the AVR has been switched to another input (e.g., TV or Blu-ray).
-- **Viewing detailed logs**
-  - In LMS go to **Settings > Advanced > Logging**, set `plugin.marantzhttp` to **INFO** or **DEBUG**, and click **Apply**.
+Backup files generated by the plugin follow this schema:
+
+```json
+{
+  "success": 1,
+  "plugin": "MarantzHTTP",
+  "version": "2.6.2",
+  "exported_at": "2026-12-08T14:00:00Z",
+  "pref_count": 46,
+  "prefs": {
+    "ip": "192.168.1.93",
+    "port": "8080",
+    "sync_volume": 1,
+    "max_volume_z1": "80",
+    "power_volume_z1": "40",
+    "startup_delay_z1": "1.2",
+    "quick_select_z1": "MSSMART1",
+    "custom_names": "CBL/SAT=Lyrion; TV=OLED TV; GAME=PS5"
+  }
+}
+```
 
 ---
 
 ## Running Unit Tests
 
+Run the complete test suite:
+
 ```bash
 prove -v t/
 ```
 
-Or without `App::Prove`:
+Or run test files individually using standard Perl:
 
 ```bash
-perl t/01_marantz_core.t
-perl t/02_settings_sanitize.t
-perl t/03_state_machines.t
+perl -I MarantzHTTP t/01_marantz_core.t
+perl -I MarantzHTTP t/02_settings_sanitize.t
+perl -I MarantzHTTP t/03_state_machines.t
+perl -I MarantzHTTP t/04_control.t
+perl -I MarantzHTTP t/05_stability_leaks.t
+perl -I MarantzHTTP t/06_backup_restore.t
 ```
 
+---
 
-Development & AI Transparency
+## Development & AI Transparency
 
-This plugin was developed using AI-assisted coding ("vibe coding") for architecture, Perl implementation, unit tests, and documentation. All features, network protocols (HTTP/Telnet), and safety guards have been tested and verified on real Marantz/Denon hardware.
-If you encounter edge cases on specific AVR models or firmware versions, feel free to open an issue or submit a pull request!
+This plugin is developed with AI-assisted engineering for architectural consistency, robust Perl state-machine design, comprehensive unit testing, and documentation. All network protocols (HTTP XML/Direct and Telnet), volume sync routines, and safety guards are verified against real Marantz and Denon AVR hardware.
+Pull requests and feedback in the [Lyrion community forum](https://forums.lyrion.org/forum/user-forums/3rd-party-software/1835219-announce-marantzhttp) are always welcome!
