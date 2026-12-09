@@ -9,7 +9,7 @@ use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 use Scalar::Util ();
 
-our $VERSION = '2.6.2';
+our $VERSION = '2.6.3';
 
 my @RECEIVERS = (1, 2);
 my @ZONES     = ('MV', 'Z2');
@@ -23,6 +23,7 @@ my %RECEIVER_DEFAULTS = (
     ip                    => '',
     port                  => '8080',
     sync_volume           => 1,
+    force_volume_control  => 1,
     poll_interval         => 2,
     standby_poll_interval => 15,
     telnet_enabled        => 0,
@@ -49,6 +50,7 @@ my %ZONE_DEFAULTS = (
         max_volume               => 98,
         pause_on_off_or_source   => 1,
         resume_on_source         => 1,
+        power_off_on_standby     => 0,
         power_off_on_idle        => 0,
         idle_timeout             => 10,
         play_playlist_on_power   => 0,
@@ -69,6 +71,7 @@ my %ZONE_DEFAULTS = (
         max_volume             => 98,
         pause_on_off_or_source => 0,
         resume_on_source       => 0,
+        power_off_on_standby   => 0,
         power_off_on_idle      => 0,
         idle_timeout           => 10,
         play_playlist_on_power => 0,
@@ -121,14 +124,14 @@ sub _allChangePrefKeys {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @keys, 'r2_enabled' if $rec == 2;
-        push @keys, map { "$prefix$_" } qw(sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names hidden_sources receiver_brand room_eq_type ip port);
+        push @keys, map { "$prefix$_" } qw(sync_volume force_volume_control poll_interval standby_poll_interval telnet_enabled telnet_port custom_names hidden_sources receiver_brand room_eq_type ip port);
         for my $zone (@ZONES) {
             my @props = qw(
                 mac power_on source quick_select startup_delay
                 set_volume_on_power power_volume max_volume
                 pause_on_off_or_source resume_on_source
                 play_playlist_on_power playlist_type playlist dynamic_playlist shuffle play_only_if_empty
-                power_off_on_idle idle_timeout
+                power_off_on_standby power_off_on_idle idle_timeout
             );
             unshift @props, qw(set_sound_mode_on_power sound_mode set_room_preset_on_power room_preset) if $zone eq 'MV';
             push @keys, map { _zonePrefKey($rec, $zone, $_) } @props;
@@ -145,6 +148,8 @@ my %sync_unlock_timers;
 my %last_marantz_synced_vol;
 my %last_marantz_vol_sync_time;
 my %last_lms_vol_tx;
+my %client_fixed_vol_guard_until;
+my $orig_status_dispatch;
 
 # Per-client state tracking for mute feedback loop prevention
 my %mute_syncing_clients;
@@ -465,6 +470,9 @@ sub initPlugin {
     Slim::Control::Request::subscribe(\&clientLifecycleCallback, [['client'], ['new', 'reconnect', 'forget', 'iport']]);
     Slim::Control::Request::subscribe(\&clientLifecycleCallback, [['power']]);
 
+    # Hook LMS status query to force use_volume_control=1 for bound Fixed-100% players
+    _registerStatusHook();
+
     # Re-evaluate Telnet & polling immediately on preference changes
     eval { $prefs->setChange(\&_onPreferencesChanged, _allChangePrefKeys()); };
 
@@ -575,6 +583,7 @@ sub _forgetClientState {
         delete $syncing_clients{$mac};
         delete $last_marantz_synced_vol{$mac};
         delete $last_marantz_vol_sync_time{$mac};
+        delete $client_fixed_vol_guard_until{$mac};
         delete $mute_syncing_clients{$mac};
         delete $last_marantz_synced_mute{$mac};
         delete $last_marantz_mute_sync_time{$mac};
@@ -604,6 +613,7 @@ sub shutdownPlugin {
                 for (\&volumeCallback, \&mutingCallback, \&playbackCallback, \&playTriggerCallback, \&clientLifecycleCallback);
         }
     };
+    _unregisterStatusHook();
     _disconnectAllTelnet();
     _cancelAllTelnetInitTimers();
     _cancelAllTelnetFailSafeTimers();
@@ -623,10 +633,11 @@ sub shutdownPlugin {
             eval { Slim::Utils::Timers::killTimers(undef, $cb); };
         }
     }
-    %syncing_clients             = ();
-    %last_marantz_synced_vol     = ();
-    %last_marantz_vol_sync_time  = ();
-    %last_lms_vol_tx             = ();
+    %syncing_clients              = ();
+    %last_marantz_synced_vol      = ();
+    %last_marantz_vol_sync_time   = ();
+    %last_lms_vol_tx              = ();
+    %client_fixed_vol_guard_until = ();
     %mute_syncing_clients        = ();
     %last_marantz_synced_mute    = ();
     %last_marantz_mute_sync_time = ();
@@ -660,6 +671,101 @@ sub shutdownPlugin {
     %telnet_state                = ();
 }
 
+sub _isFixedOutputClient {
+    my $client = shift;
+    return 0 unless $client && $server_prefs;
+    my $cprefs = eval { $server_prefs->client($client) };
+    return 0 unless $cprefs;
+    my $dvc = eval { $cprefs->get('digitalVolumeControl') };
+    return (defined($dvc) && !$dvc) ? 1 : 0;
+}
+
+sub _shouldForceVolumeControl {
+    my $client = shift;
+    return 0 unless $client;
+    my ($rec, $zone) = getClientBinding($client);
+    return 0 unless $rec && $zone;
+    return 0 unless _getReceiverPref($rec, 'sync_volume');
+    return 0 unless _getReceiverPref($rec, 'force_volume_control');
+    return _isFixedOutputClient($client) ? 1 : 0;
+}
+
+sub _isFixedVolGuardActive {
+    my $mac = shift;
+    return 0 unless $mac && $client_fixed_vol_guard_until{$mac};
+    return (_hiresTime() <= $client_fixed_vol_guard_until{$mac}) ? 1 : 0;
+}
+
+sub _statusQueryWrapper {
+    my $request = shift;
+    return unless $request;
+
+    if ($orig_status_dispatch && ref($orig_status_dispatch) eq 'CODE') {
+        $orig_status_dispatch->($request);
+    } elsif (eval { require Slim::Control::Queries; Slim::Control::Queries->can('statusQuery'); }) {
+        Slim::Control::Queries::statusQuery($request);
+    }
+
+    my $client = eval { $request->client() };
+    if ($client && _shouldForceVolumeControl($client)) {
+        eval { $request->addResult('use_volume_control', 1); };
+        if (_isDebug()) {
+            my ($rec, $zone) = getClientBinding($client);
+            _debugLog(sprintf("[USE_VOLUME_CONTROL] Forcing use_volume_control=1 for fixed-output player '%s' (Receiver %s Zone %s).",
+                _clientName($client), $rec || '?', $zone || '?'));
+        }
+    }
+}
+
+sub _registerStatusHook {
+    return unless eval { Slim::Control::Request->can('addDispatch') };
+    my $prev = Slim::Control::Request::addDispatch(
+        ['status', '_index', '_quantity'],
+        [1, 1, 1, \&_statusQueryWrapper]
+    );
+    if ($prev && ref($prev) eq 'CODE' && $prev != \&_statusQueryWrapper) {
+        $orig_status_dispatch = $prev;
+    }
+}
+
+sub _unregisterStatusHook {
+    return unless $orig_status_dispatch && ref($orig_status_dispatch) eq 'CODE';
+    if (eval { Slim::Control::Request->can('addDispatch') }) {
+        Slim::Control::Request::addDispatch(
+            ['status', '_index', '_quantity'],
+            [1, 1, 1, $orig_status_dispatch]
+        );
+    }
+    $orig_status_dispatch = undef;
+}
+
+sub _resyncFixedClientFromAvr {
+    my ($client, $rec, $zone, $reason) = @_;
+    return unless $client && $rec && $zone;
+    my $state_key = "$rec:$zone";
+    return unless _getReceiverPref($rec, 'sync_volume');
+    return if $receiver_mute_state{$state_key};
+
+    my $restore_vol;
+    if (defined $receiver_volume_state{$state_key}) {
+        $restore_vol = int($receiver_volume_state{$state_key});
+    } elsif (_getZonePref($rec, $zone, 'set_volume_on_power')) {
+        my $pv = _getZonePref($rec, $zone, 'power_volume');
+        $restore_vol = int($pv) if defined $pv && $pv ne '';
+    }
+    return unless defined $restore_vol;
+
+    my $max_vol = _getZoneMaxVolume($rec, $zone);
+    $restore_vol = 0        if $restore_vol < 0;
+    $restore_vol = $max_vol if $restore_vol > $max_vol;
+
+    my $cur_vol = eval { $client->volume() };
+    if (!defined($cur_vol) || int($cur_vol) != $restore_vol) {
+        _applyLmsVolumeSync($client, $restore_vol, _hiresTime() + 1.5,
+            "[FIXED VOL GUARD] $reason (restoring LMS slider to $restore_vol) for");
+    }
+}
+
 sub clientLifecycleCallback {
     my $request = shift;
     my $client  = $request ? $request->client() : undef;
@@ -667,6 +773,18 @@ sub clientLifecycleCallback {
 
     if ($client && $request && $request->isCommand([['client'], ['forget']])) {
         _forgetClientState($client);
+    } elsif ($client && $request && $request->isCommand([['client'], ['new', 'reconnect']])) {
+        my ($rec, $zone) = getClientBinding($client);
+        if ($rec && $zone && _isFixedOutputClient($client)) {
+            my $mac         = _clientMac($client);
+            my $client_name = _clientName($client);
+            $client_fixed_vol_guard_until{$mac} = _hiresTime() + 5 if $mac;
+            _debugLog("[FIXED VOL GUARD] Armed 5s spike guard on connect/reconnect for fixed-output player '$client_name' ($mac).");
+            my $cur_vol = eval { $client->volume() };
+            if (!defined($cur_vol) || $cur_vol >= 100) {
+                _resyncFixedClientFromAvr($client, $rec, $zone, "Client connect/reconnect 100% guard");
+            }
+        }
     } elsif ($client && $request && $request->isCommand([['power']])) {
         my ($rec, $zone) = getClientBinding($client);
         if ($rec && $zone) {
@@ -674,12 +792,27 @@ sub clientLifecycleCallback {
             my $client_name = _clientName($client);
             my $pwr         = eval { $client->power() };
             if (defined $pwr && !$pwr) {
-                _debugLog("[POWER EVENT] Player '$client_name' ($state_key) powered OFF. Scheduling idle power-off check.");
                 $zone_is_playing{$state_key} = 0;
-                _scheduleIdlePowerOff($rec, $zone, $client, "Player Power OFF");
+                if (_getZonePref($rec, $zone, 'power_off_on_standby')) {
+                    _debugLog("[POWER EVENT] Player '$client_name' ($state_key) powered OFF. Triggering immediate zone power-off (standby).");
+                    _cancelIdlePowerOff($state_key);
+                    _cancelZoneTimers($state_key);
+                    _executeIdlePowerOff($rec, $zone, $client, 0, 'Player Standby');
+                } else {
+                    _debugLog("[POWER EVENT] Player '$client_name' ($state_key) powered OFF. Scheduling idle power-off check.");
+                    _scheduleIdlePowerOff($rec, $zone, $client, "Player Power OFF");
+                }
             } elsif (defined $pwr && $pwr) {
                 _debugLog("[POWER EVENT] Player '$client_name' ($state_key) powered ON. Cancelling idle timer.");
                 _cancelIdlePowerOff($state_key);
+                if (_isFixedOutputClient($client)) {
+                    my $mac = _clientMac($client);
+                    $client_fixed_vol_guard_until{$mac} = _hiresTime() + 5 if $mac;
+                    my $cur_vol = eval { $client->volume() };
+                    if (defined($cur_vol) && $cur_vol >= 100) {
+                        _resyncFixedClientFromAvr($client, $rec, $zone, "Player power ON 100% guard");
+                    }
+                }
             }
         }
     }
@@ -781,16 +914,24 @@ sub _scheduleIdlePowerOff {
 }
 
 sub _executeIdlePowerOff {
-    my ($rec, $zone, $client, $timeout_min) = @_;
+    my ($rec, $zone, $client, $timeout_min, $trigger_reason) = @_;
     return unless $rec && $zone;
 
     my $state_key   = "$rec:$zone";
     my $client_name = _clientName($client);
+    my $is_standby_trigger = ($trigger_reason && $trigger_reason eq 'Player Standby') ? 1 : 0;
 
-    _debugLog("[IDLE TIMER] Idle timer expired for Receiver $rec Zone $zone ('$client_name'). Evaluating safety conditions...");
+    _debugLog(sprintf("[IDLE TIMER] %s for Receiver %d Zone %s ('%s'). Evaluating safety conditions...",
+        $is_standby_trigger ? 'Immediate standby power-off triggered' : 'Idle timer expired',
+        $rec, $zone, $client_name));
 
     if ($client && eval { $client->isPlaying() }) {
         _infoLog("[IDLE TIMER ABORTED] Receiver $rec Zone $zone: Player '$client_name' is actively playing. Power-off aborted.");
+        return;
+    }
+
+    if ($is_standby_trigger && $client && eval { my $p = $client->power(); defined($p) && $p }) {
+        _infoLog("[IDLE TIMER ABORTED] Receiver $rec Zone $zone: Player '$client_name' powered back ON. Standby power-off aborted.");
         return;
     }
 
@@ -820,10 +961,16 @@ sub _executeIdlePowerOff {
     }
 
     my $power_off_cmd = ($zone eq 'Z2') ? 'Z2OFF' : 'ZMOFF';
-    my $transport = _sendReceiverCommand($rec, $ip, $port, $power_off_cmd, 'Idle Auto-Standby', { quiet_log => 1 }) || 'http';
+    my $cmd_reason    = $is_standby_trigger ? 'Player Standby Auto-Off' : 'Idle Auto-Standby';
+    my $transport     = _sendReceiverCommand($rec, $ip, $port, $power_off_cmd, $cmd_reason, { quiet_log => 1 }) || 'http';
 
-    _infoLog(sprintf("[AUTO-STANDBY TRIGGER] Inactivity timeout (%d min) reached for '%s'. Powering OFF Receiver %d Zone %s (Command: %s via %s). Other Zone (%s) state: %s (playing=%d).",
-        $timeout_min, $client_name, $rec, $zone, $power_off_cmd, uc($transport), $other_zone, $other_zone_power, $other_zone_playing));
+    if ($is_standby_trigger) {
+        _infoLog(sprintf("[STANDBY AUTO-OFF] Player '%s' powered OFF (standby). Immediately powering OFF Receiver %d Zone %s (Command: %s via %s). Other Zone (%s) state: %s (playing=%d).",
+            $client_name, $rec, $zone, $power_off_cmd, uc($transport), $other_zone, $other_zone_power, $other_zone_playing));
+    } else {
+        _infoLog(sprintf("[AUTO-STANDBY TRIGGER] Inactivity timeout (%d min) reached for '%s'. Powering OFF Receiver %d Zone %s (Command: %s via %s). Other Zone (%s) state: %s (playing=%d).",
+            $timeout_min || 0, $client_name, $rec, $zone, $power_off_cmd, uc($transport), $other_zone, $other_zone_power, $other_zone_playing));
+    }
 
     $receiver_power_state{$state_key} = 'STANDBY';
     $zone_is_playing{$state_key}      = 0;
@@ -1610,10 +1757,20 @@ sub volumeCallback {
 
     my $raw_vol = $client->volume();
     return if !defined($raw_vol) || $raw_vol < 0;
+
+    my $max_vol = _getZoneMaxVolume($rec, $zone);
+    if (_isFixedOutputClient($client) && $raw_vol >= 100) {
+        my $is_abs_100 = (!defined($param_val) || $param_val =~ /^\s*100(?:\.0+)?\s*$/) ? 1 : 0;
+        if ($is_abs_100 || _isFixedVolGuardActive($mac)) {
+            _infoLog("[FIXED VOL GUARD] Suppressing 100% volume spike from fixed-output player '$client_name' ($mac) -> Receiver $rec Zone $zone.");
+            _resyncFixedClientFromAvr($client, $rec, $zone, "Suppressed 100% spike in volumeCallback");
+            return;
+        }
+    }
+
     my $volume = int($raw_vol);
     $volume = 98 if $volume > 98;
 
-    my $max_vol = _getZoneMaxVolume($rec, $zone);
     my $clamped = 0;
     if ($volume > $max_vol) {
         _infoLog("[MAX VOLUME] Receiver $rec Zone $zone clamping LMS volume $volume -> $max_vol for '$client_name'.");

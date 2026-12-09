@@ -4,14 +4,14 @@
     <title lang="EN">MarantzHTTP Repository</title>
   </details>
   <plugins>
-    <plugin name="MarantzHTTP" version="2.6.2" minTarget="8.0" maxTarget="*">
+    <plugin name="MarantzHTTP" version="2.6.3" minTarget="8.0" maxTarget="*">
       <title lang="EN">Marantz HTTP Control</title>
       <desc lang="EN">Control Marantz and Denon AVRs via HTTP with volume sync, power management, sound modes and room presets.</desc>
       <desc lang="NL">Bedien Marantz en Denon receivers via HTTP met volume sync, standby beheer, geluidsmodi en Dirac/Audyssey presets.</desc>
       <category>hardware</category>
       <creator>CypherMK</creator>
       <link>https://forums.lyrion.org/forum/user-forums/3rd-party-software/1835219-announce-marantzhttp</link>
-      <url>https://github.com/CypherMK/Lyrion-MarantzHTTP/releases/download/v2.6.2/MarantzHTTP.v2.6.2.zip</url>
+      <url>https://github.com/CypherMK/Lyrion-MarantzHTTP/releases/download/v2.6.3/MarantzHTTP.v2.6.3.zip</url>
       <sha>045dbd77c36685a596270186aafe39073339ff22</sha>
     </plugin>
   </plugins>

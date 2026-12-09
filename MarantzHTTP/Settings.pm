@@ -34,13 +34,13 @@ sub _buildPrefNames {
     for my $rec (@RECEIVERS) {
         my $prefix = _recPrefix($rec);
         push @names, 'r2_enabled' if $rec == 2;
-        push @names, map { "$prefix$_" } qw(ip port sync_volume poll_interval standby_poll_interval telnet_enabled telnet_port custom_names hidden_sources receiver_brand room_eq_type);
+        push @names, map { "$prefix$_" } qw(ip port sync_volume force_volume_control poll_interval standby_poll_interval telnet_enabled telnet_port custom_names hidden_sources receiver_brand room_eq_type);
 
         for my $z (@ZONE_KEYS) {
             my @props = qw(mac power_on source quick_select startup_delay);
             push @props, qw(set_sound_mode_on_power sound_mode set_room_preset_on_power room_preset) if $z eq 'z1';
             push @props, qw(
-                set_volume_on_power power_volume max_volume pause_on_off_or_source resume_on_source power_off_on_idle idle_timeout
+                set_volume_on_power power_volume max_volume pause_on_off_or_source resume_on_source power_off_on_standby power_off_on_idle idle_timeout
                 play_playlist_on_power playlist_type playlist dynamic_playlist shuffle play_only_if_empty
             );
             push @names, map { "${prefix}${_}_${z}" } @props;
@@ -998,8 +998,8 @@ sub _decodeJsonText {
 sub _isBoolPrefKey {
     my $k = shift || '';
     return 1 if $k eq 'r2_enabled';
-    return 1 if $k =~ /^(?:r2_)?(?:sync_volume|telnet_enabled)$/;
-    return 1 if $k =~ /^(?:r2_)?(?:power_on|set_sound_mode_on_power|set_room_preset_on_power|set_volume_on_power|pause_on_off_or_source|resume_on_source|power_off_on_idle|play_playlist_on_power|shuffle|play_only_if_empty)_z[12]$/;
+    return 1 if $k =~ /^(?:r2_)?(?:sync_volume|force_volume_control|telnet_enabled)$/;
+    return 1 if $k =~ /^(?:r2_)?(?:power_on|set_sound_mode_on_power|set_room_preset_on_power|set_volume_on_power|pause_on_off_or_source|resume_on_source|power_off_on_standby|power_off_on_idle|play_playlist_on_power|shuffle|play_only_if_empty)_z[12]$/;
     return 0;
 }
 
@@ -1016,7 +1016,7 @@ sub _buildBackupPayload {
 
     my @t = gmtime(time());
     my $iso = sprintf('%04d-%02d-%02dT%02d:%02d:%02dZ', $t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1], $t[0]);
-    my $ver = '2.6.2';
+    my $ver = '2.6.3';
     eval {
         no warnings 'once';
         $ver = $Plugins::MarantzHTTP::Plugin::VERSION if defined $Plugins::MarantzHTTP::Plugin::VERSION;
@@ -1468,6 +1468,11 @@ sub handler {
     my ($class, $client, $params, $callback, @args) = @_;
 
     if ($params->{'saveSettings'}) {
+        for my $rec (@RECEIVERS) {
+            my $rp = _recPrefix($rec);
+            my $fvc_key = "pref_${rp}force_volume_control";
+            $params->{$fvc_key} = '0' unless defined $params->{$fvc_key};
+        }
         _sanitizeSubmittedParams($params);
     }
 

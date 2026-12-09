@@ -206,6 +206,7 @@
     [% SET p_ip           = "pref_${r_prefix}ip" %]
     [% SET p_port         = "pref_${r_prefix}port" %]
     [% SET p_sync         = "pref_${r_prefix}sync_volume" %]
+    [% SET p_force_vol    = "pref_${r_prefix}force_volume_control" %]
     [% SET p_poll         = "pref_${r_prefix}poll_interval" %]
     [% SET p_standby_poll = "pref_${r_prefix}standby_poll_interval" %]
     [% SET p_telnet       = "pref_${r_prefix}telnet_enabled" %]
@@ -247,6 +248,16 @@
             </div>
             <div class="marantz-control">
                 <input name="[% p_sync %]" id="[% r_prefix %]sync_volume" value="1" type="checkbox" [% IF prefs.$p_sync %] checked [% END %]>
+            </div>
+        </div>
+
+        <div class="marantz-row">
+            <label class="marantz-label sub" for="[% r_prefix %]force_volume_control">[% "PLUGIN_MARANTZHTTP_FORCE_VOLUME_CONTROL" | string %]</label>
+            <div class="marantz-info-col">
+                <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_FORCE_VOLUME_CONTROL_DESC' | string %]">i</span>
+            </div>
+            <div class="marantz-control">
+                <input name="[% p_force_vol %]" id="[% r_prefix %]force_volume_control" value="1" type="checkbox" [% IF prefs.$p_force_vol %] checked [% END %]>
             </div>
         </div>
 
@@ -354,6 +365,7 @@
     [% SET p_empty    = "pref_${r_prefix}play_only_if_empty_${z_suffix}" %]
     [% SET p_pause    = "pref_${r_prefix}pause_on_off_or_source_${z_suffix}" %]
     [% SET p_resume   = "pref_${r_prefix}resume_on_source_${z_suffix}" %]
+    [% SET p_standby  = "pref_${r_prefix}power_off_on_standby_${z_suffix}" %]
     [% SET p_idle     = "pref_${r_prefix}power_off_on_idle_${z_suffix}" %]
     [% SET p_idle_min = "pref_${r_prefix}idle_timeout_${z_suffix}" %]
     [% SET p_set_vol  = "pref_${r_prefix}set_volume_on_power_${z_suffix}" %]
@@ -600,6 +612,15 @@
                 <div class="marantz-info-col"></div>
                 <div class="marantz-control">
                     <input name="[% p_resume %]" id="[% r_prefix %]resume_on_source_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_resume %] checked [% END %]>
+                </div>
+            </div>
+            <div class="marantz-row">
+                <label class="marantz-label" for="[% r_prefix %]power_off_on_standby_[% z_suffix %]">[% "PLUGIN_MARANTZHTTP_POWER_OFF_ON_STANDBY_LABEL" | string %]</label>
+                <div class="marantz-info-col">
+                    <span class="marantz-info-icon" title="[% 'PLUGIN_MARANTZHTTP_POWER_OFF_ON_STANDBY_DESC' | string %]">i</span>
+                </div>
+                <div class="marantz-control">
+                    <input name="[% p_standby %]" id="[% r_prefix %]power_off_on_standby_[% z_suffix %]" value="1" type="checkbox" [% IF prefs.$p_standby %] checked [% END %]>
                 </div>
             </div>
             <div class="marantz-row">

@@ -193,12 +193,14 @@ sub new {
         playing  => $args{playing} || 0,
         paused   => $args{paused}  || 0,
         stopped  => $args{stopped} // (!$args{playing} && !$args{paused} ? 1 : 0),
+        power    => $args{power} // 1,
         commands => [],
     }, $cls;
 }
 sub id         { $_[0]->{id} }
 sub macAddress { $_[0]->{id} }
 sub name       { $_[0]->{name} }
+sub power      { my ($self, $v) = @_; $self->{power} = $v if defined $v; return $self->{power}; }
 sub isPlaying  { $_[0]->{playing} ? 1 : 0 }
 sub isPaused   { $_[0]->{paused}  ? 1 : 0 }
 sub isStopped  { $_[0]->{stopped} ? 1 : 0 }
@@ -434,6 +436,93 @@ sub reset_env {
     Plugins::MarantzHTTP::Plugin::_executeIdlePowerOff(1, 'Z2', $z2, 5);
     is(scalar(@HTTP_REQUESTS), 1, 'Idle auto-standby sends exactly 1 power-off request for Zone 2');
     is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z2OFF', 'Zone 2 idle sends Z2OFF (leaves Main Zone untouched)');
+
+    # 2f. Immediate Zone Power-Off on Player Standby ['power', 0] vs Delayed Pause/Stop
+    # Case 1: Pause/stop still schedules delayed timer while ['power', 0] cancels it & powers off immediately
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1, { power => 'ON', input => 'SAT/CBL' }, 'http');
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'Z2', $z2, { power => 'ON', input => 'NET' },     'http');
+    $MOCK_PREFS{power_off_on_standby_z1} = 1;
+    $MOCK_PREFS{power_off_on_idle_z1}    = 1;
+    $MOCK_PREFS{idle_timeout_z1}         = 10;
+    $MOCK_PREFS{power_off_on_standby_z2} = 1;
+
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    $z1->set_state('paused');
+    $z1->power(1);
+    Plugins::MarantzHTTP::Plugin::playbackCallback(Mock::Request->new(client => $z1, cmd => ['pause'], str => 'pause'));
+    is(scalar(grep { $_->{active} } @TIMERS_SCHEDULED), 1,
+        'Pause still schedules delayed idle timer even when power_off_on_standby=1');
+    is(scalar(@HTTP_REQUESTS), 0,
+        'Pause does not immediately send ZMOFF');
+
+    @HTTP_REQUESTS = ();
+    $z1->set_state('stopped');
+    $z1->power(0);
+    Plugins::MarantzHTTP::Plugin::clientLifecycleCallback(Mock::Request->new(client => $z1, cmd => ['power', '0'], str => 'power 0'));
+    is(scalar(grep { $_->{active} } @TIMERS_SCHEDULED), 0,
+        'Player standby [power, 0] cancels pending idle timer before immediate power-off');
+    is(scalar(@HTTP_REQUESTS), 1,
+        'Player standby [power, 0] with power_off_on_standby=1 sends immediate power-off request');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?ZMOFF',
+        'Player standby [power, 0] on Main Zone sends ZMOFF immediately (Zone 2 undisturbed)');
+
+    # Case 2: Independent of power_off_on_idle=0 (pause waits/off, standby still immediate)
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1, { power => 'ON', input => 'SAT/CBL' }, 'http');
+    $MOCK_PREFS{power_off_on_idle_z1}    = 0;
+    $MOCK_PREFS{power_off_on_standby_z1} = 1;
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    $z1->set_state('paused');
+    $z1->power(1);
+    Plugins::MarantzHTTP::Plugin::playbackCallback(Mock::Request->new(client => $z1, cmd => ['pause'], str => 'pause'));
+    is(scalar(grep { $_->{active} } @TIMERS_SCHEDULED), 0,
+        'Pause does not schedule timer when power_off_on_idle=0');
+    is(scalar(@HTTP_REQUESTS), 0,
+        'Pause does not power off AVR when power_off_on_idle=0');
+
+    $z1->set_state('stopped');
+    $z1->power(0);
+    Plugins::MarantzHTTP::Plugin::clientLifecycleCallback(Mock::Request->new(client => $z1, cmd => ['power', '0'], str => 'power 0'));
+    is(scalar(@HTTP_REQUESTS), 1,
+        'Player standby [power, 0] still powers off immediately when power_off_on_idle=0');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?ZMOFF',
+        'Immediate standby sends ZMOFF independently of pause inactivity setting');
+
+    # Case 3: Safety check aborts immediate standby power-off when AVR switched to another input (TV)
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1, { power => 'ON', input => 'TV' }, 'http');
+    @HTTP_REQUESTS = ();
+    $z1->set_state('stopped');
+    $z1->power(0);
+    Plugins::MarantzHTTP::Plugin::clientLifecycleCallback(Mock::Request->new(client => $z1, cmd => ['power', '0'], str => 'power 0'));
+    is(scalar(@HTTP_REQUESTS), 0,
+        'Immediate standby [power, 0] aborts when AVR is switched to another input (TV)');
+
+    # Case 4: Zone 2 immediate standby sends Z2OFF only
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'Z2', $z2, { power => 'ON', input => 'NET' }, 'http');
+    @HTTP_REQUESTS = ();
+    $z2->set_state('stopped');
+    $z2->power(0);
+    Plugins::MarantzHTTP::Plugin::clientLifecycleCallback(Mock::Request->new(client => $z2, cmd => ['power', '0'], str => 'power 0'));
+    is(scalar(@HTTP_REQUESTS), 1,
+        'Zone 2 immediate standby [power, 0] sends exactly 1 HTTP request');
+    is($HTTP_REQUESTS[0], 'http://192.168.1.100:8080/goform/formiPhoneAppDirect.xml?Z2OFF',
+        'Zone 2 immediate standby [power, 0] sends Z2OFF only');
+
+    # Case 5: Fallback when power_off_on_standby=0 and power_off_on_idle=1 -> uses delayed idle timer
+    Plugins::MarantzHTTP::Plugin::_applyMarantzZoneState(1, 'MV', $z1, { power => 'ON', input => 'SAT/CBL' }, 'http');
+    $MOCK_PREFS{power_off_on_standby_z1} = 0;
+    $MOCK_PREFS{power_off_on_idle_z1}    = 1;
+    $MOCK_PREFS{idle_timeout_z1}         = 10;
+    @TIMERS_SCHEDULED = ();
+    @HTTP_REQUESTS    = ();
+    $z1->set_state('stopped');
+    $z1->power(0);
+    Plugins::MarantzHTTP::Plugin::clientLifecycleCallback(Mock::Request->new(client => $z1, cmd => ['power', '0'], str => 'power 0'));
+    is(scalar(@HTTP_REQUESTS), 0,
+        'When power_off_on_standby=0, [power, 0] does not immediately power off AVR');
+    is(scalar(grep { $_->{active} } @TIMERS_SCHEDULED), 1,
+        'When power_off_on_standby=0 and power_off_on_idle=1, [power, 0] falls back to delayed idle timer');
 }
 
 # ==========================================================================

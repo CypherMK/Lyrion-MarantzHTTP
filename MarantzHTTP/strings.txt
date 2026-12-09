@@ -334,6 +334,22 @@ PLUGIN_MARANTZHTTP_SYNC_VOLUME_DESC
 	ES	Sincronizar el volumen del receptor Marantz/Denon a Lyrion durante la reproducción (sondea solo cuando reproduce)
 	IT	Sincronizza il volume dal sintoamplificatore Marantz/Denon a Lyrion durante la riproduzione (interroga solo durante la riproduzione)
 
+PLUGIN_MARANTZHTTP_FORCE_VOLUME_CONTROL
+	EN	- Enable volume control for Fixed 100% players
+	NL	- Volumeregeling inschakelen voor spelers met vast volume (100%)
+	DE	- Lautstärkeregelung für Player mit festem Ausgang (100%) aktivieren
+	FR	- Activer le contrôle du volume pour les lecteurs à volume fixe (100 %)
+	ES	- Activar control de volumen para reproductores con salida fija al 100 %
+	IT	- Abilita il controllo del volume per i lettori con uscita fissa al 100%
+
+PLUGIN_MARANTZHTTP_FORCE_VOLUME_CONTROL_DESC
+	EN	Forces LMS use_volume_control=1 on bound players whose output level is set to Fixed at 100%, so Material Skin and JiveLite display the volume slider to control the AVR without changing player Audio settings.
+	NL	Forceert LMS use_volume_control=1 voor gekoppelde spelers waarvan het uitgangsniveau op Vast op 100% staat, zodat Material Skin en JiveLite de volumeregelaar blijven tonen voor AVR-bediening zonder de audio-instellingen van de speler te wijzigen.
+	DE	Erzwingt LMS use_volume_control=1 für verknüpfte Player mit festem 100%-Ausgangspegel, sodass Material Skin und JiveLite den Lautstärkeregler zur AVR-Steuerung anzeigen, ohne die Player-Audioeinstellungen zu verändern.
+	FR	Force LMS use_volume_control=1 sur les lecteurs associés dont le niveau de sortie est fixe à 100 %, afin que Material Skin et JiveLite affichent le curseur de volume pour piloter l'ampli sans modifier les paramètres audio du lecteur.
+	ES	Fuerza LMS use_volume_control=1 en reproductores vinculados con nivel de salida fijo al 100 %, para que Material Skin y JiveLite muestren el control de volumen del receptor sin alterar la configuración de audio del reproductor.
+	IT	Forza LMS use_volume_control=1 sui lettori associati con livello di uscita fisso al 100%, in modo che Material Skin e JiveLite mostrino il controllo del volume per gestire il sintoamplificatore senza modificare le impostazioni audio del lettore.
+
 PLUGIN_MARANTZHTTP_POLL_INTERVAL
 	EN	Polling Interval (seconds)
 	NL	Polling-interval (seconden)
@@ -430,13 +446,29 @@ PLUGIN_MARANTZHTTP_RESUME_LABEL
 	ES	Reanudar reproductor al seleccionar fuente
 	IT	Riprendi riproduzione alla selezione sorgente
 
+PLUGIN_MARANTZHTTP_POWER_OFF_ON_STANDBY_LABEL
+	EN	Turn off zone immediately when player is powered off (standby)
+	NL	Schakel zone direct uit wanneer speler wordt uitgeschakeld (standby)
+	DE	Zone sofort ausschalten, wenn der Player ausgeschaltet wird (Standby)
+	FR	Éteindre la zone immédiatement lorsque le lecteur est éteint (veille)
+	ES	Apagar zona inmediatamente al apagar el reproductor (standby)
+	IT	Spegni la zona immediatamente allo spegnimento del lettore (standby)
+
+PLUGIN_MARANTZHTTP_POWER_OFF_ON_STANDBY_DESC
+	EN	Immediately powers off this zone when the bound Lyrion player is turned off (standby), independent of the pause/stop inactivity delay. Safeguards abort power-off if the receiver input source was switched to another device (such as TV or console), and only powers off this zone so other active zones are not disturbed.
+	NL	Schakelt deze zone direct uit zodra de gekoppelde Lyrion-speler wordt uitgeschakeld (standby), onafhankelijk van de wachttijd bij pauze/stop. Beveiligingen breken uitschakelen af als de bron op de receiver is gewijzigd (bijv. tv of console), en schakelen alleen deze zone uit zodat andere zones actief blijven.
+	DE	Schaltet diese Zone sofort aus, sobald der gekoppelte Lyrion-Player ausgeschaltet wird (Standby), unabhängig von der Pause-/Stopp-Wartezeit. Schutzfunktionen brechen ab, wenn der Receiver auf eine andere Quelle (z. B. TV oder Konsole) umgeschaltet wurde, und schalten nur diese Zone aus.
+	FR	Éteint immédiatement cette zone lorsque le lecteur Lyrion associé est éteint (veille), indépendamment du délai d'inactivité en pause/arrêt. Les sécurités annulent l'extinction si une autre source (TV, console) est sélectionnée et n'éteignent que cette zone.
+	ES	Apaga inmediatamente esta zona cuando el reproductor Lyrion vinculado se apaga (standby), independientemente del tiempo de espera tras pausa/detención. Las protecciones cancelan el apagado si la fuente cambió a otro dispositivo (TV, consola) y solo apagan esta zona.
+	IT	Spegne immediatamente questa zona quando il lettore Lyrion associato viene spento (standby), indipendentemente dal ritardo di inattività in pausa/stop. Le protezioni annullano lo spegnimento se la sorgente è cambiata (es. TV o console) e spengono solo questa zona.
+
 PLUGIN_MARANTZHTTP_POWER_OFF_ON_IDLE_LABEL
-	EN	Turn off zone on player pause or standby
-	NL	Schakel zone uit bij pauze of standby van speler
-	DE	Zone bei Player-Pause oder Standby ausschalten
-	FR	Éteindre la zone lors de la pause ou veille du lecteur
-	ES	Apagar zona al pausar o poner en espera el reproductor
-	IT	Spegni la zona quando il lettore è in pausa o standby
+	EN	Turn off zone after inactivity on player pause or stop
+	NL	Schakel zone uit na inactiviteit bij pauze of stop van speler
+	DE	Zone nach Inaktivität bei Player-Pause oder -Stopp ausschalten
+	FR	Éteindre la zone après inactivité lors de la pause ou l'arrêt du lecteur
+	ES	Apagar zona tras inactividad al pausar o detener el reproductor
+	IT	Spegni la zona dopo inattività in pausa o stop del lettore
 
 PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL
 	EN	- Inactivity delay before power off (minutes)
@@ -447,12 +479,12 @@ PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_LABEL
 	IT	- Ritardo prima dello spegnimento (minuti)
 
 PLUGIN_MARANTZHTTP_IDLE_TIMEOUT_DESC
-	EN	Automatically powers off this zone when the player remains paused, stopped, or turned off for the configured time. Safeguards abort power-off if playback resumes, if the receiver input source was switched to another device, and only powers off this zone so other active zones are not disturbed.
-	NL	Schakelt deze zone automatisch uit wanneer de speler voor de ingestelde duur gepauzeerd, gestopt of uitgeschakeld blijft. Schakelt niet uit als de speler weer speelt, als de bron van de zone is gewijzigd (bijv. tv of console), en schakelt alleen deze zone uit zodat andere actieve zones ongestoord blijven spelen.
-	DE	Schaltet diese Zone automatisch aus, wenn der Player pausiert, gestoppt oder ausgeschaltet bleibt. Bricht ab, wenn die Wiedergabe fortgesetzt wird oder die Quelle geändert wurde.
-	FR	Éteint automatiquement cette zone si le lecteur reste en pause ou éteint pendant la durée définie.
-	ES	Apaga automáticamente esta zona cuando el reproductor permanece pausado o apagado.
-	IT	Spegni automaticamente questa zona quando il lettore rimane in pausa o spento.
+	EN	Automatically powers off this zone when the player remains paused or stopped (or when powered off if immediate standby off is disabled) for the configured time. Safeguards abort power-off if playback resumes, if the receiver input source was switched to another device, and only powers off this zone so other active zones are not disturbed.
+	NL	Schakelt deze zone automatisch uit wanneer de speler voor de ingestelde duur gepauzeerd of gestopt blijft (of uitgeschakeld als direct uitschakelen bij standby uit staat). Schakelt niet uit als de speler weer speelt, als de bron van de zone is gewijzigd (bijv. tv of console), en schakelt alleen deze zone uit zodat andere actieve zones ongestoord blijven spelen.
+	DE	Schaltet diese Zone automatisch aus, wenn der Player für die eingestellte Zeit pausiert oder gestoppt bleibt (oder ausgeschaltet wird, falls sofortiges Standby-Ausschalten deaktiviert ist). Bricht ab, wenn die Wiedergabe fortgesetzt wird oder die Quelle geändert wurde.
+	FR	Éteint automatiquement cette zone si le lecteur reste en pause ou arrêté (ou éteint si l'extinction immédiate en veille est désactivée) pendant la durée définie. Annule si la lecture reprend ou si une autre source est sélectionnée.
+	ES	Apaga automáticamente esta zona cuando el reproductor permanece pausado o detenido (o apagado si el apagado inmediato en espera está desactivado) durante el tiempo configurado. Cancela si se reanuda la reproducción o se cambia de fuente.
+	IT	Spegne automaticamente questa zona quando il lettore rimane in pausa o fermo (o spento se lo spegnimento immediato in standby è disattivato) per il tempo impostato. Annulla se la riproduzione riprende o la sorgente cambia.
 
 PLUGIN_MARANTZHTTP_SET_VOLUME_LABEL
 	EN	Set volume upon power on
